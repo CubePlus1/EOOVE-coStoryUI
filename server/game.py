@@ -591,7 +591,7 @@ class GameService:
                 "UPDATE agents SET intent = ?, location = ?, talking = 0 WHERE id = ?",
                 (result["intents"].get(agent["id"]) or "想继续打探别队进度", "泡面咖啡角", agent["id"]),
             )
-        gossip_text = f"泡面角有人提到了你的idea: {idea_text}"
+        gossip_text = f"展区有人提到了你的idea: {idea_text}"
         self._event(edition["id"], "conversation", {
             "conversationId": conversation_id,
             "location": "泡面咖啡角",
@@ -1238,17 +1238,130 @@ class GameService:
 
     def _pitch_console_artifact_html(self, idea, team, title, current_form, plan):
         safe = self._artifact_common_values(idea, team, title, current_form, plan)
-        return self._fallback_showcase_artifact_html(idea, safe, "pitch-console-app", "路演控制台", "下一句讲稿")
+        return f"""<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{safe['title']}</title>
+  <style>
+    :root {{ color-scheme: light; {safe['tokens']} --paper: oklch(98% .012 {plan['paperHue']}); --marker: color-mix(in oklch, var(--accent) 38%, var(--paper)); }}
+    * {{ box-sizing: border-box; }}
+    body {{ margin: 0; min-height: 100vh; color: var(--ink); background: linear-gradient({plan['angle']}deg, var(--paper), var(--surface) 54%, var(--second)); font-family: Georgia, 'Times New Roman', serif; }}
+    .pitch-console-app {{ min-height: 100vh; display: grid; grid-template-columns: minmax(280px, .42fr) minmax(0, .58fr); }}
+    .pitch-timer {{ padding: clamp(24px, 5vw, 58px); border-right: 4px solid var(--ink); background: var(--ink); color: var(--paper); display: grid; align-content: space-between; gap: 24px; }}
+    .pitch-timer h1 {{ margin: 18px 0; font-size: clamp(40px, 7vw, 92px); line-height: .86; letter-spacing: 0; }}
+    .pitch-clock {{ width: min(260px, 70vw); aspect-ratio: 1; border: 12px solid var(--accent); border-radius: 50%; display: grid; place-items: center; color: var(--paper); font-size: clamp(42px, 8vw, 84px); font-weight: 900; }}
+    .pitch-stage {{ padding: clamp(22px, 5vw, 60px); display: grid; gap: 18px; align-content: start; }}
+    .pitch-script-stack {{ display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }}
+    .pitch-card {{ min-height: 154px; padding: 18px; border: 3px solid var(--ink); background: var(--paper); box-shadow: 8px 8px 0 var(--ink); }}
+    .pitch-card strong {{ display: block; margin-top: 8px; font-size: clamp(28px, 4vw, 54px); line-height: .92; }}
+    .pitch-evidence-wall {{ display: grid; grid-template-columns: 1.3fr .7fr; gap: 14px; }}
+    .pitch-evidence-wall article {{ padding: 18px; border: 2px solid var(--ink); background: var(--marker); }}
+    .pitch-controls {{ display: flex; flex-wrap: wrap; gap: 10px; }}
+    .pitch-controls button {{ min-height: 48px; border: 2px solid var(--ink); border-radius: 4px; background: var(--accent); color: var(--ink); padding: 0 16px; font: inherit; font-weight: 900; cursor: pointer; }}
+    #pitchCue {{ padding: 16px; border: 2px solid var(--ink); background: var(--paper); font-weight: 800; }}
+    @media (max-width: 860px) {{ .pitch-console-app, .pitch-script-stack, .pitch-evidence-wall {{ grid-template-columns: 1fr; }} .pitch-timer {{ border-right: 0; border-bottom: 4px solid var(--ink); }} }}
+  </style>
+</head>
+<body>
+  <main class="pitch-console-app" data-project-id="{idea['id']}" data-receipt-no="{safe['receipt']}" data-demo-kind="{safe['kind']}" data-idea-fingerprint="{safe['fingerprint']}">
+    <aside class="pitch-timer">
+      <div><span>{safe['team']} / Pitch Console</span><h1>{safe['form']}</h1></div>
+      <div class="pitch-clock">3:00</div>
+      <p>把这个 idea 组织成三分钟路演：开场主张、现场证据、评委追问和收束句。</p>
+    </aside>
+    <section class="pitch-stage">
+      <div class="pitch-script-stack">
+        <article class="pitch-card"><span>开场主张</span><strong>先讲痛点</strong><p>用一句话说明为什么现在需要 {safe['idea']}。</p></article>
+        <article class="pitch-card"><span>现场证据</span><strong>可扫码</strong><p>评委打开链接后直接看到当前 HTML 产物。</p></article>
+      </div>
+      <div class="pitch-evidence-wall">
+        <article><h2>评委追问</h2><p>用户是谁、为什么会用、下一版如何验证。</p></article>
+        <article><h2>收束</h2><p>把问题带回第一次体验。</p></article>
+      </div>
+      <div class="pitch-controls">
+        <button type="button" data-pitch="讲稿切换：现在强调用户第一次看到结果的价值。">下一句讲稿</button>
+        <button type="button" data-pitch="问题已记录：下一版补充用户和成本回答。">记录问题</button>
+      </div>
+      <div id="pitchCue">等待切换讲稿或记录评委问题。</div>
+    </section>
+  </main>
+  <script>
+    document.querySelectorAll('button[data-pitch]').forEach((button) => {{
+      button.addEventListener('click', () => {{
+        document.getElementById('pitchCue').textContent = button.dataset.pitch;
+      }});
+    }});
+  </script>
+</body>
+</html>"""
 
     def _market_signal_artifact_html(self, idea, team, title, current_form, plan):
         safe = self._artifact_common_values(idea, team, title, current_form, plan)
-        return self._fallback_showcase_artifact_html(idea, safe, "market-signal-app", "市场验证页", "刷新信号")
-
-    def _fallback_showcase_artifact_html(self, idea, safe, root_class, label, action_label):
         return f"""<!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{safe['title']}</title>
-<style>:root{{color-scheme:light;{safe['tokens']}}}*{{box-sizing:border-box}}body{{margin:0;min-height:100vh;color:var(--ink);background:linear-gradient(135deg,var(--surface),var(--second));font-family:Georgia,'Times New Roman',serif}}.{root_class}{{width:min(1180px,calc(100% - 28px));margin:0 auto;padding:42px 0;display:grid;grid-template-columns:1fr 1fr;gap:22px}}.showcase-main{{padding:38px;border:3px solid var(--ink);background:oklch(99% .01 100)}}.showcase-main h1{{font-size:clamp(38px,7vw,84px);line-height:.9;margin:14px 0}}.showcase-list{{display:grid;gap:12px}}.showcase-list article{{padding:16px;border:2px solid var(--ink);background:color-mix(in oklch,var(--accent) 24%,white)}}button{{border:2px solid var(--ink);background:var(--accent);min-height:46px;font:inherit;font-weight:900}}#showcaseResult{{padding:14px;border:2px solid var(--ink);background:oklch(99% .01 100)}}@media(max-width:820px){{.{root_class}{{grid-template-columns:1fr}}}}</style></head>
-<body><main class="{root_class}" data-project-id="{idea['id']}" data-receipt-no="{safe['receipt']}" data-demo-kind="{safe['kind']}" data-idea-fingerprint="{safe['fingerprint']}"><section class="showcase-main"><span>{safe['team']} / {label}</span><h1>{safe['form']}</h1><p>这个页面直接展示当前 idea 的可演示产物，不展示进度壳。</p></section><section class="showcase-list"><article>卖点：把 idea 压成现场能看懂的一屏。</article><article>证据：扫码打开就是当前 HTML。</article><button data-showcase="已更新：{action_label} 已应用到当前展示。">{action_label}</button><div id="showcaseResult">等待现场操作。</div></section></main><script>document.querySelector('[data-showcase]').onclick=(event)=>document.getElementById('showcaseResult').textContent=event.target.dataset.showcase;</script></body></html>"""
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{safe['title']}</title>
+  <style>
+    :root {{ color-scheme: light; {safe['tokens']} --canvas: oklch(97% .018 {plan['paperHue']}); --tile: oklch(99% .006 {plan['paperHue']}); --grid: color-mix(in oklch, var(--ink) 16%, transparent); }}
+    * {{ box-sizing: border-box; }}
+    body {{ margin: 0; min-height: 100vh; color: var(--ink); background: linear-gradient(180deg, var(--canvas), var(--surface)); font-family: 'Gill Sans', 'Avenir Next', Verdana, sans-serif; }}
+    .market-signal-app {{ width: min(1240px, calc(100% - 28px)); margin: 0 auto; padding: clamp(20px, 5vw, 56px) 0; }}
+    .signal-hero {{ display: grid; grid-template-columns: .86fr 1.14fr; gap: 18px; align-items: stretch; }}
+    .signal-promise {{ padding: clamp(22px, 4vw, 52px); border: 3px solid var(--ink); background: radial-gradient(circle at 90% 10%, var(--second), transparent 28%), var(--tile); }}
+    .signal-promise h1 {{ margin: 14px 0; font-size: clamp(38px, 7vw, 86px); line-height: .9; letter-spacing: 0; }}
+    .signal-funnel {{ display: grid; grid-template-rows: repeat(4, minmax(76px, auto)); gap: 10px; }}
+    .signal-step {{ padding: 14px 18px; border: 2px solid var(--ink); background: color-mix(in oklch, var(--accent) 20%, var(--tile)); display: flex; justify-content: space-between; align-items: center; gap: 16px; }}
+    .signal-step:nth-child(2) {{ width: 88%; }}
+    .signal-step:nth-child(3) {{ width: 74%; }}
+    .signal-step:nth-child(4) {{ width: 58%; }}
+    .signal-step strong {{ font-size: clamp(28px, 4vw, 54px); line-height: .9; }}
+    .signal-cohort-grid {{ margin-top: 18px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }}
+    .signal-cohort-grid article {{ min-height: 150px; padding: 16px; border: 2px solid var(--ink); background: var(--tile); }}
+    .signal-actions {{ display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 14px; }}
+    .signal-actions button {{ min-height: 48px; border: 2px solid var(--ink); border-radius: 999px; background: var(--accent); font: inherit; font-weight: 900; cursor: pointer; }}
+    #signalResult {{ margin-top: 14px; padding: 16px; border: 2px dashed var(--ink); background: var(--tile); font-weight: 800; }}
+    @media (max-width: 860px) {{ .signal-hero, .signal-cohort-grid, .signal-actions {{ grid-template-columns: 1fr; }} .signal-step, .signal-step:nth-child(2), .signal-step:nth-child(3), .signal-step:nth-child(4) {{ width: 100%; }} }}
+  </style>
+</head>
+<body>
+  <main class="market-signal-app" data-project-id="{idea['id']}" data-receipt-no="{safe['receipt']}" data-demo-kind="{safe['kind']}" data-idea-fingerprint="{safe['fingerprint']}">
+    <section class="signal-hero">
+      <div class="signal-promise">
+        <span>{safe['team']} / Market Signal</span>
+        <h1>{safe['form']}</h1>
+        <p>{safe['idea']} 被做成一个市场验证页：先看谁会点、为什么点、点完留下什么信号。</p>
+      </div>
+      <div class="signal-funnel" aria-label="用户验证漏斗">
+        <div class="signal-step"><span>目标用户</span><strong>早期试用</strong></div>
+        <div class="signal-step"><span>首屏承诺</span><strong>30秒懂</strong></div>
+        <div class="signal-step"><span>试用意愿</span><strong>68</strong></div>
+        <div class="signal-step"><span>留资动作</span><strong>12人</strong></div>
+      </div>
+    </section>
+    <section class="signal-cohort-grid">
+      <article><h2>人群</h2><p>把最愿意尝试的人群放在首屏，并保留一句明确收益。</p></article>
+      <article><h2>证据</h2><p>现场输入模拟第一轮信号，避免只停留在口号。</p></article>
+      <article><h2>下一步</h2><p>用户看完后只需要留下联系方式或选择使用场景。</p></article>
+    </section>
+    <div class="signal-actions">
+      <button type="button" data-signal="信号已刷新：首屏会更强调最直接的用户收益。">刷新信号</button>
+      <button type="button" data-signal="反馈已记录：下一版会把留资入口提前。">记录反馈</button>
+    </div>
+    <div id="signalResult">等待刷新用户信号或记录现场反馈。</div>
+  </main>
+  <script>
+    document.querySelectorAll('button[data-signal]').forEach((button) => {{
+      button.addEventListener('click', () => {{
+        document.getElementById('signalResult').textContent = button.dataset.signal;
+      }});
+    }});
+  </script>
+</body>
+</html>"""
 
     def _artifact_content_model(self, idea_text, current_form, plan):
         if plan["kind"] == "social-matchmaker":

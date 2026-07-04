@@ -380,6 +380,26 @@ class GameServiceTest(unittest.TestCase):
         self.assertNotEqual(first_body, third_body)
         self.assertGreater(abs(len(first_body) - len(third_body)), 250)
 
+    def test_default_artifact_kinds_do_not_share_showcase_shell(self):
+        pitch = self.game.submit_idea({"text": "做一个咖啡排队预测"})
+        market = self.game.submit_idea({"text": "做一个预算记账助手"})
+
+        self.game.tick(now=100)
+
+        pitch_body = self.game.visual_artifact_page(pitch["ideaId"])["body"]
+        market_body = self.game.visual_artifact_page(market["ideaId"])["body"]
+
+        self.assertIn('data-demo-kind="pitch-console"', pitch_body)
+        self.assertIn('data-demo-kind="market-signal"', market_body)
+        self.assertIn("pitch-console-app", pitch_body)
+        self.assertIn("market-signal-app", market_body)
+        self.assertIn("pitch-timer", pitch_body)
+        self.assertIn("signal-funnel", market_body)
+        for shared_shell in ["showcase-main", "showcase-list", "showcaseResult", "这个页面直接展示当前 idea"]:
+            self.assertNotIn(shared_shell, pitch_body)
+            self.assertNotIn(shared_shell, market_body)
+        self.assertNotEqual(pitch_body, market_body)
+
     def test_artifact_generation_asks_llm_for_frontend_html(self):
         self.llm.results = [
             {
