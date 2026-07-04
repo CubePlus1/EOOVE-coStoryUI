@@ -145,7 +145,7 @@ class LlmGatewayTest(unittest.TestCase):
             host, port = server.server_address
             gateway = HttpJsonLlmGateway(endpoint=f"http://{host}:{port}")
 
-            result = gateway.weave({"world": {"legend": "钟停了"}})
+            result = gateway.weave({"world": {"chapterOpening": "钟停了", "actSeq": 1}})
 
             self.assertEqual(result, {"ok": True})
             self.assertEqual(received[0]["model"], "custom-fast-model")
@@ -204,19 +204,26 @@ class GameServiceTest(unittest.TestCase):
 
     def test_initializes_v2_schema_world_and_template_pool(self):
         world = self.query_one(
-            "SELECT legend_index, legend_text, clue_count, act_seq FROM world WHERE id = 1"
+            "SELECT chapter_index, fill_count, act_seq FROM world WHERE id = 1"
         )
         admin = self.query_one(
             "SELECT story_background, beat_interval_seconds, generation_paused FROM admin_settings WHERE id = 1"
         )
 
-        self.assertEqual(world["legend_index"], 0)
-        self.assertIn("钟", world["legend_text"])
-        self.assertEqual(world["clue_count"], 0)
-        self.assertEqual(world["act_seq"], 0)
+        self.assertEqual(world["chapter_index"], 0)
+        self.assertEqual(world["fill_count"], 0)
+        self.assertEqual(world["act_seq"], 1)
         self.assertEqual(admin["story_background"], "")
         self.assertEqual(admin["beat_interval_seconds"], 30)
         self.assertEqual(admin["generation_paused"], 0)
+        columns = {
+            row["name"]
+            for row in self.game.conn.execute("PRAGMA table_info(world)").fetchall()
+        }
+        self.assertEqual(columns, {"id", "chapter_index", "fill_count", "act_seq"})
+        opening = self.query_one("SELECT type, narrative FROM acts ORDER BY id LIMIT 1")
+        self.assertEqual(opening["type"], "opening")
+        self.assertIn("钟", opening["narrative"])
         self.assertEqual(self.query_value(
             "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'oracle_pool'"
         ), None)
@@ -260,45 +267,49 @@ class GameServiceTest(unittest.TestCase):
         story = self.game.story(after=0)
 
         self.assertEqual(story["world"], {
-            "legend": story["world"]["legend"],
-            "clueCount": 1,
-            "nextTwistAt": 8,
-            "nextRevealAt": 20,
-            "actSeq": 1,
+            "chapterOpening": story["world"]["chapterOpening"],
+            "actSeq": 2,
         })
+        self.assertIn("钟", story["world"]["chapterOpening"])
         self.assertNotIn("locations", story)
         self.assertNotIn("cycle", story["world"])
         self.assertNotIn("round", story["world"])
-        self.assertEqual(story["acts"][0]["id"], joined["firstActId"])
-        self.assertEqual(story["acts"][0]["type"], "act")
-        self.assertNotIn("location", story["acts"][0])
-        self.assertNotIn("directive", story["acts"][0])
+        self.assertNotIn("legend", story["world"])
+        self.assertNotIn("clueCount", story["world"])
+        self.assertNotIn("nextTwistAt", story["world"])
+        self.assertNotIn("nextRevealAt", story["world"])
+        self.assertEqual(story["acts"][0]["type"], "opening")
+        joined_act = next(act for act in story["acts"] if act["id"] == joined["firstActId"])
+        self.assertEqual(joined_act["type"], "act")
+        self.assertNotIn("location", joined_act)
+        self.assertNotIn("directive", joined_act)
 
-    def test_clue_progression_inserts_twist_and_reveal_then_rotates_legend(self):
-        for _ in range(8):
-            self.game.join({"templateId": self.game.template()["templateId"]})
-
-        story = self.game.story(after=0)
-        self.assertEqual(story["world"]["clueCount"], 8)
-        self.assertEqual(story["acts"][-1]["type"], "twist")
-        twist_legend = story["world"]["legend"]
+    def test_chapter_progression_inserts_ending_ticket_and_next_opening(self):
+        first_opening = self.game.story(after=0)["world"]["chapterOpening"]
 
         for _ in range(12):
             self.game.join({"templateId": self.game.template()["templateId"]})
 
-        final = self.game.story(after=0)
-        self.assertEqual(final["world"]["clueCount"], 0)
-        self.assertEqual(final["world"]["actSeq"], 22)
-        self.assertEqual(final["acts"][-1]["type"], "reveal")
-        self.assertNotEqual(final["world"]["legend"], twist_legend)
+        story = self.game.story(after=0)
+        self.assertEqual(story["world"]["actSeq"], 15)
+        self.assertNotEqual(story["world"]["chapterOpening"], first_opening)
+        self.assertEqual(story["acts"][-2]["type"], "ending")
+        self.assertEqual(story["acts"][-1]["type"], "opening")
+        world = self.query_one("SELECT chapter_index, fill_count, act_seq FROM world WHERE id = 1")
+        self.assertEqual(world["chapter_index"], 1)
+        self.assertEqual(world["fill_count"], 0)
         kinds = [
             row["kind"]
             for row in self.game.conn.execute("SELECT kind FROM print_queue ORDER BY id").fetchall()
         ]
-        self.assertIn("twist", kinds)
-        self.assertIn("reveal", kinds)
+        self.assertIn("chapter-ending", kinds)
+        payload = json.loads(self.query_value(
+            "SELECT payload_json FROM print_queue WHERE kind = 'chapter-ending' ORDER BY id LIMIT 1"
+        ))
+        self.assertEqual(len(payload["participantNames"]), 12)
+        self.assertIn("ending", payload)
 
-    def test_beat_uses_cold_characters_and_weaver_context_has_current_legend(self):
+    def test_beat_uses_cold_characters_and_weaver_context_has_current_chapter(self):
         llm = FakeLlmGateway()
         game = GameService(self.db_path, llm=llm)
         first = game.join({"templateId": game.template()["templateId"], "edits": {"name": "甲"}})
@@ -314,8 +325,10 @@ class GameServiceTest(unittest.TestCase):
         self.assertEqual(result["queued"], True)
         self.assertEqual(story["acts"][-1]["type"], "beat")
         self.assertIn(first["charId"], story["acts"][-1]["involved"])
-        self.assertIn("legend", llm.contexts[-1]["world"])
-        self.assertEqual(len(llm.contexts[-1]["recentActs"]), 2)
+        self.assertIn("chapterOpening", llm.contexts[-1]["world"])
+        self.assertNotIn("legend", llm.contexts[-1]["world"])
+        self.assertIn("chapterOpening", llm.contexts[-1]["chapter"])
+        self.assertEqual(len(llm.contexts[-1]["recentActs"]), 3)
 
     def test_admin_settings_update_pause_generation_and_background_context(self):
         llm = FakeLlmGateway()
@@ -359,16 +372,17 @@ class GameServiceTest(unittest.TestCase):
 
         self.assertEqual(reset["reset"], True)
         self.assertEqual(self.query_value("SELECT COUNT(*) FROM characters"), 0)
-        self.assertEqual(self.query_value("SELECT COUNT(*) FROM acts"), 0)
+        self.assertEqual(self.query_value("SELECT COUNT(*) FROM acts"), 1)
         self.assertEqual(self.query_value("SELECT COUNT(*) FROM print_queue"), 0)
         self.assertEqual(self.query_value("SELECT used FROM templates WHERE id = ?", (self.game.template()["templateId"],)), 0)
         admin = self.game.admin()
         self.assertEqual(admin["storyBackground"], "重置后应该保留的背景")
         self.assertEqual(admin["beatIntervalSeconds"], 9)
         self.assertEqual(admin["generationPaused"], True)
-        self.assertEqual(self.game.story(after=0)["world"]["clueCount"], 0)
+        self.assertEqual(self.game.story(after=0)["world"]["actSeq"], 1)
+        self.assertEqual(self.game.story(after=0)["acts"][0]["type"], "opening")
         joined_after_reset = self.game.join({"templateId": self.game.template()["templateId"]})
-        self.assertEqual(joined_after_reset["firstActId"], self.game.story(after=0)["acts"][0]["id"])
+        self.assertEqual(joined_after_reset["firstActId"], self.game.story(after=0)["acts"][1]["id"])
 
     def test_leave_card_mail_and_print_contracts_remain_available(self):
         template = self.game.template()
@@ -464,7 +478,9 @@ class HttpContractTest(unittest.TestCase):
 
         status, story = self.request("GET", "/api/story?after=0")
         self.assertEqual(status, 200)
-        self.assertEqual(story["world"]["clueCount"], 1)
+        self.assertEqual(set(story["world"].keys()), {"chapterOpening", "actSeq"})
+        self.assertEqual(story["world"]["actSeq"], 2)
+        self.assertEqual(story["acts"][0]["type"], "opening")
 
         status, rejected = self.request("POST", "/api/act", {
             "charId": joined["charId"],
@@ -626,7 +642,7 @@ class AsyncGameServiceTest(unittest.TestCase):
             template = service.template()
             joined = service.join({"templateId": template["templateId"]})
 
-            self.assertEqual(service.story()["acts"][0]["id"], joined["firstActId"])
+            self.assertEqual(service.story()["acts"][1]["id"], joined["firstActId"])
             game.close()
 
 

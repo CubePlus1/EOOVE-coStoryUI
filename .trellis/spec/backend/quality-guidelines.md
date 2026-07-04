@@ -10,12 +10,12 @@
 
 - Trigger: backend work that adds HTTP routes, SQLite schema, queue workers, external integrations, or demo hardening.
 - Keep the backend dependency-light: use Python stdlib first (`http.server`, `sqlite3`, `threading`, `smtplib`, `subprocess`) and inject adapters so tests remain deterministic.
-- Current product loop is v2 open world: template card draw -> join -> first act -> global beats -> clue progression -> twist/reveal. Do not reintroduce v1 cycle/round/hope/location/oracle/node/settlement semantics.
+- Current product loop is v2 open world with chapter sandwich structure: chapter opening -> story/beat fill acts -> chapter ending -> next chapter opening. Do not reintroduce v1 cycle/round/hope/location/oracle/node/settlement semantics or the retired legend/clue/twist/reveal progression.
 
 ### 2. Signatures
 
 - HTTP handler factory: `create_handler(service)`.
-- Core service: `GameService(db_path="server/db.sqlite", llm=None, mail_transport=None, printer_driver=None, legends_path=None)`.
+- Core service: `GameService(db_path="server/db.sqlite", llm=None, mail_transport=None, printer_driver=None, legends_path=None, chapters_path=None)`.
 - Production wrapper: `AsyncGameService(game, weave_runtime=None)`.
 - Public API routes:
   - `GET /api/template -> { templateId, name, profile, tags, tagOptions }`
@@ -43,18 +43,19 @@
 ### 3. Contracts
 
 - API errors use `{ "error": { "code": "...", "message": "..." } }`.
-- v2 world response is `{ legend, clueCount, nextTwistAt, nextRevealAt, actSeq }`.
+- v2 world response is `{ chapterOpening, actSeq }`.
 - v2 act response includes `id`, `seq`, `type`, `narrative`, `chronicle`, `involved`, `importance`; it must not include `location` or `directive`.
-- v2 act types are `act | twist | reveal | beat`.
+- v2 act types are `act | beat | opening | ending`.
 - SQLite v2 schema owns:
-  - `world(id, legend_index, legend_text, clue_count, act_seq)`
+  - `world(id, chapter_index, fill_count, act_seq)`
   - `templates(id, name, profile, tags_json, used)`
   - `characters(..., tags_json, last_seen_act, joined_at)`
   - `acts(seq, type, narrative, chronicle, involved_json, personal_json, importance, print_json, created_at)`
   - `weave_queue`
   - `admin_settings(id, story_background, beat_interval_seconds, generation_paused)`
 - Legacy v1 tables may be archived with `_v1_backup` suffix during initialization; do not silently reuse v1 columns.
-- Clue progression: each story act increments `clue_count`; clue 8 inserts a `twist` act and updates `world.legend_text`; clue 20 inserts a `reveal`, enqueues a reveal ticket, rotates to the next legend, and resets clue count to 0.
+- Chapter progression: initialization and reset insert an `opening` act for the current chapter. Each story `act` or `beat` increments `fill_count`; when `fill_count` reaches 12, insert an `ending` act, enqueue a `chapter-ending` print ticket with all chapter participant names, increment `chapter_index`, reset `fill_count` to 0, and insert the next `opening` act. `opening`, `ending`, and character leave acts do not increment `fill_count`.
+- Weaver context includes tone, admin `storyBackground`, public world `{ chapterOpening, actSeq }`, current chapter metadata, recent 5 acts, and involved character cards. It must not expose retired legend/clue fields.
 - Admin settings control the live demo: `generation_paused` blocks beat enqueueing, `beat_interval_seconds` controls background beat timing, and `story_background` is injected into the weaver context.
 - Story reset is a dangerous operation and must require exact `confirm: "RESET"`; reset clears story state and queues but preserves admin settings.
 - Queue failure semantics:
@@ -91,7 +92,7 @@
 ### 5. Good/Base/Bad Cases
 
 - Good: adapter injected in tests, fake raises once, queue row remains pending, second call succeeds.
-- Good: `POST /api/join` consumes exactly one template and returns `firstActId` for same-page reveal.
+- Good: `POST /api/join` consumes exactly one template and returns `firstActId` for same-page story insertion.
 - Base: no external env configured, deterministic fallback still supports local demo flow.
 - Bad: external side effect happens before persistence validation or failure marks a queue row as completed.
 - Bad: adding v1 fields (`round`, `cycle`, `hopeHint`, `locations`, `directive`) to `/api/story`.
@@ -105,7 +106,7 @@
   - template draw and join consumption,
   - local join edit rejection with no mutation,
   - story response shape,
-  - twist/reveal clue progression,
+  - chapter opening/fill/ending progression,
   - global beat queue and cold character selection,
   - admin pause/start, beat interval, background injection, and reset confirmation,
   - print/mail failure retry.
@@ -146,5 +147,5 @@ This leaks removed v1 mechanics back into the API.
 #### Correct
 
 ```python
-return {"world": {"legend": legend, "clueCount": 3, "nextTwistAt": 8, "nextRevealAt": 20, "actSeq": 42}}
+return {"world": {"chapterOpening": chapter_opening, "actSeq": 42}}
 ```

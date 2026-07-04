@@ -5,9 +5,8 @@ from pathlib import Path
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS world (
   id INTEGER PRIMARY KEY CHECK (id = 1),
-  legend_index INTEGER NOT NULL DEFAULT 0,
-  legend_text TEXT NOT NULL,
-  clue_count INTEGER NOT NULL DEFAULT 0,
+  chapter_index INTEGER NOT NULL DEFAULT 0,
+  fill_count INTEGER NOT NULL DEFAULT 0,
   act_seq INTEGER NOT NULL DEFAULT 0
 );
 
@@ -107,15 +106,14 @@ def connect(db_path):
     return conn
 
 
-def initialize(conn, initial_legend):
-    _archive_v1_tables(conn)
+def initialize(conn):
+    _archive_legacy_tables(conn)
     conn.executescript(SCHEMA)
     conn.execute(
         """
-        INSERT OR IGNORE INTO world (id, legend_index, legend_text, clue_count, act_seq)
-        VALUES (1, 0, ?, 0, 0)
-        """,
-        (initial_legend,),
+        INSERT OR IGNORE INTO world (id, chapter_index, fill_count, act_seq)
+        VALUES (1, 0, 0, 0)
+        """
     )
     conn.execute(
         """
@@ -127,7 +125,7 @@ def initialize(conn, initial_legend):
     conn.commit()
 
 
-def _archive_v1_tables(conn):
+def _archive_legacy_tables(conn):
     row = conn.execute(
         "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'world'"
     ).fetchone()
@@ -137,7 +135,7 @@ def _archive_v1_tables(conn):
         item["name"]
         for item in conn.execute("PRAGMA table_info(world)").fetchall()
     }
-    if "legend_index" in columns:
+    if {"chapter_index", "fill_count", "act_seq"}.issubset(columns):
         return
     for table in [
         "world",

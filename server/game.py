@@ -12,8 +12,7 @@ from .mail import SmtpMailTransport
 from .printer import CommandPrinterDriver
 
 
-TWIST_AT = 8
-REVEAL_AT = 20
+CHAPTER_FILL_TARGET = 12
 QUEUE_BACKLOG_LIMIT = 3
 JOIN_REJECTION_MESSAGE = "这个名字被世界吞掉了,换一个吧"
 SENSITIVE_WORDS = ("毁灭", "杀", "血腥", "色情", "政治", "广告", "全世界")
@@ -38,11 +37,12 @@ class GameService:
         mail_transport=None,
         printer_driver=None,
         legends_path=None,
+        chapters_path=None,
     ):
         self.db_path = db_path
-        self.legends = self._load_legends(legends_path)
+        self.chapters = self._load_chapters(chapters_path or legends_path)
         self.conn = connect(db_path)
-        initialize(self.conn, self.legends[0]["legend"])
+        initialize(self.conn)
         self.llm = llm if llm is not None else HttpJsonLlmGateway()
         self.mail_transport = mail_transport if mail_transport is not None else SmtpMailTransport()
         self.printer_driver = printer_driver if printer_driver is not None else CommandPrinterDriver()
@@ -50,6 +50,7 @@ class GameService:
         self.occupied_characters = set()
         self.last_beat_at = 0
         with self.lock:
+            self._ensure_chapter_opening()
             self._seed_templates_if_needed()
 
     def close(self):
@@ -108,10 +109,9 @@ class GameService:
             self.conn.execute(
                 """
                 UPDATE world
-                SET legend_index = 0, legend_text = ?, clue_count = 0, act_seq = 0
+                SET chapter_index = 0, fill_count = 0, act_seq = 0
                 WHERE id = 1
-                """,
-                (self.legends[0]["legend"],),
+                """
             )
             for table in [
                 "characters",
@@ -126,6 +126,7 @@ class GameService:
             self.conn.execute("UPDATE templates SET used = 0")
             self.occupied_characters.clear()
             self.last_beat_at = 0
+            self._insert_chapter_opening()
             self.conn.commit()
             result = self.admin()
             result["reset"] = True
@@ -344,7 +345,7 @@ class GameService:
                 personal={char["id"]: ending},
                 importance=4,
                 print_data={"worthy": True, "ticket": "ending"},
-                advances_clue=False,
+                advances_fill=False,
             )
             self._enqueue_print("ending", {"charId": char["id"], "ending": ending})
             self._log_input("leave", payload, "accepted")
@@ -527,15 +528,15 @@ class GameService:
             personal=woven["personal"],
             importance=woven["importance"] if importance is None else importance,
             print_data=woven.get("print"),
-            advances_clue=True,
+            advances_fill=True,
         )
         self._apply_state_changes(woven.get("stateChanges", {}))
         self._write_new_triples(woven.get("newTriples", []), act_id)
         self._update_last_seen(woven["involved"])
-        self._advance_clues()
+        self._advance_chapter_fill()
         return act_id
 
-    def _insert_act(self, seq, type_, narrative, chronicle, involved, personal, importance, print_data, advances_clue):
+    def _insert_act(self, seq, type_, narrative, chronicle, involved, personal, importance, print_data, advances_fill):
         if not involved:
             involved = ["world"]
         self.conn.execute(
@@ -558,65 +559,73 @@ class GameService:
             ),
         )
         act_id = self.conn.execute("SELECT last_insert_rowid()").fetchone()[0]
-        if not advances_clue:
+        if not advances_fill:
             return act_id
         return act_id
 
-    def _advance_clues(self):
+    def _advance_chapter_fill(self):
         world = self._world()
-        clue_count = world["clue_count"] + 1
-        self.conn.execute("UPDATE world SET clue_count = ? WHERE id = 1", (clue_count,))
-        if clue_count == TWIST_AT:
-            self._insert_twist_act()
-        if clue_count == REVEAL_AT:
-            self._insert_reveal_act()
+        fill_count = world["fill_count"] + 1
+        self.conn.execute("UPDATE world SET fill_count = ? WHERE id = 1", (fill_count,))
+        if fill_count >= CHAPTER_FILL_TARGET:
+            self._close_current_chapter()
 
-    def _insert_twist_act(self):
+    def _insert_chapter_opening(self):
         world = self._world()
-        legend = self.legends[world["legend_index"] % len(self.legends)]
-        names = self._recent_character_names()
-        text = legend["twist"].format(names=names or "众人")
-        seq = self._next_seq()
-        self.conn.execute("UPDATE world SET legend_text = ? WHERE id = 1", (text,))
-        self._insert_act(
-            seq=seq,
-            type_="twist",
-            narrative=f"转折公告: {text}",
-            chronicle=f"第{seq}幕,传说拧出了新的岔路。",
-            involved=self._active_character_ids() or ["world"],
-            personal={},
-            importance=5,
-            print_data={"worthy": True, "ticket": "twist"},
-            advances_clue=False,
-        )
-        self._enqueue_print("twist", {"legend": text})
-
-    def _insert_reveal_act(self):
-        world = self._world()
-        legend = self.legends[world["legend_index"] % len(self.legends)]
-        names = self._recent_character_names()
-        text = legend["reveal"].format(names=names or "众人")
+        chapter = self._chapter_for(world["chapter_index"])
+        opening = chapter["opening"]
         seq = self._next_seq()
         self._insert_act(
             seq=seq,
-            type_="reveal",
-            narrative=f"真相公告: {text}",
-            chronicle=f"第{seq}幕,传说揭开了锅盖。",
+            type_="opening",
+            narrative=opening,
+            chronicle=f"第{world['chapter_index'] + 1}章开篇。",
+            involved=["world"],
+            personal={},
+            importance=5,
+            print_data={"worthy": False, "ticket": None},
+            advances_fill=False,
+        )
+
+    def _ensure_chapter_opening(self):
+        world = self._world()
+        if world["act_seq"] > 0:
+            return
+        self._insert_chapter_opening()
+        self.conn.commit()
+
+    def _close_current_chapter(self):
+        world = self._world()
+        chapter = self._chapter_for(world["chapter_index"])
+        names = self._recent_character_names()
+        text = chapter["ending"].format(names=names or "众人")
+        participant_names = self._chapter_participant_names()
+        seq = self._next_seq()
+        self._insert_act(
+            seq=seq,
+            type_="ending",
+            narrative=f"篇章终章: {text}",
+            chronicle=f"第{world['chapter_index'] + 1}章收束。",
             involved=self._active_character_ids() or ["world"],
             personal={},
             importance=5,
-            print_data={"worthy": True, "ticket": "reveal"},
-            advances_clue=False,
+            print_data={"worthy": True, "ticket": "chapter-ending"},
+            advances_fill=False,
         )
-        self._enqueue_print("reveal", {"legend": text})
-        next_index = (world["legend_index"] + 1) % len(self.legends)
+        self._enqueue_print("chapter-ending", {
+            "chapterIndex": world["chapter_index"],
+            "ending": text,
+            "participantNames": participant_names,
+        })
+        next_index = world["chapter_index"] + 1
         self.conn.execute(
             """
-            UPDATE world SET legend_index = ?, legend_text = ?, clue_count = 0
+            UPDATE world SET chapter_index = ?, fill_count = 0
             WHERE id = 1
             """,
-            (next_index, self.legends[next_index]["legend"]),
+            (next_index,),
         )
+        self._insert_chapter_opening()
 
     def _next_seq(self):
         world = self._world()
@@ -644,10 +653,15 @@ class GameService:
             "SELECT narrative, chronicle FROM acts ORDER BY id DESC LIMIT 5"
         ).fetchall()
         settings = self._admin_settings()
+        chapter_opening = self._chapter_opening(world)
         return {
-            "tone": "无厘头、无压力,但必须围绕当前传说推进发现/争论/搅局。",
+            "tone": "无厘头、无压力,但必须围绕当前篇章开头推进发现、争论或搅局。",
             "storyBackground": settings["story_background"],
             "world": self._world_public(world),
+            "chapter": {
+                "index": world["chapter_index"],
+                "chapterOpening": chapter_opening,
+            },
             "input": {"text": action_text, "kind": type_},
             "characters": [
                 {
@@ -707,17 +721,17 @@ class GameService:
     def _default_weaver_result(self, world, characters, action_text, type_):
         names = "、".join(row["name"] for row in characters) or "某个路人"
         first_id = characters[0]["id"] if characters else "world"
-        legend = world["legend_text"]
+        chapter_opening = self._chapter_opening(world)
         verb = "撞见" if type_ == "beat" else "入场"
         return {
             "narrative": self._limit(
-                f"{names}{verb}了传说的边角: {legend}。他们围着“{action_text}”争了三句,最后发现线索藏在一只会打嗝的铜锅里。",
+                f"{names}{verb}了篇章开头: {chapter_opening}。他们围着“{action_text}”争了三句,最后把故事夹进一只会打嗝的铜锅里。",
                 240,
             ),
-            "chronicle": self._limit(f"第{world['act_seq'] + 1}幕,{names}把传说搅出新线索。", 60),
+            "chronicle": self._limit(f"第{world['act_seq'] + 1}幕,{names}把篇章填出新褶皱。", 60),
             "involved": [row["id"] for row in characters] or ["world"],
             "personal": {
-                first_id: self._limit(f"你撞上了 @{names} 的命运,还摸到传说的一枚热乎线索。", 160)
+                first_id: self._limit(f"你撞上了 @{names} 的命运,还摸到本章的一枚热乎褶皱。", 160)
             },
             "importance": 3,
             "print": {"worthy": False, "ticket": None},
@@ -728,7 +742,7 @@ class GameService:
     def _fallback_weaver_result(self, world, characters):
         ids = [row["id"] for row in characters] or ["world"]
         return {
-            "narrative": "世界轻轻震颤了一下,传说从桌底滚出半枚线索。",
+            "narrative": "世界轻轻震颤了一下,篇章从桌底滚出半枚新褶皱。",
             "chronicle": "世界短暂震颤。",
             "involved": ids,
             "personal": {ids[0]: "你感到世界轻轻震颤了一下。"},
@@ -826,6 +840,16 @@ class GameService:
         ).fetchall()
         return "、".join(row["name"] for row in rows)
 
+    def _chapter_participant_names(self):
+        rows = self.conn.execute(
+            """
+            SELECT name FROM characters
+            WHERE status IN ('active', 'ended')
+            ORDER BY joined_at, id
+            """
+        ).fetchall()
+        return [row["name"] for row in rows]
+
     def _enqueue_weave_job(self, kind, payload, priority, now):
         self.conn.execute(
             """
@@ -861,10 +885,7 @@ class GameService:
 
     def _world_public(self, world):
         return {
-            "legend": world["legend_text"],
-            "clueCount": world["clue_count"],
-            "nextTwistAt": TWIST_AT,
-            "nextRevealAt": REVEAL_AT,
+            "chapterOpening": self._chapter_opening(world),
             "actSeq": world["act_seq"],
         }
 
@@ -1010,7 +1031,7 @@ class GameService:
         rows = self.conn.execute(
             """
             SELECT id FROM print_queue
-            WHERE status = 'pending' AND kind NOT IN ('charcard', 'ending', 'reveal')
+            WHERE status = 'pending' AND kind NOT IN ('charcard', 'ending', 'chapter-ending')
             ORDER BY id LIMIT ?
             """,
             (overflow,),
@@ -1124,23 +1145,28 @@ class GameService:
                 ),
             )
 
-    def _load_legends(self, legends_path):
-        path = Path(legends_path) if legends_path else Path(__file__).with_name("prompts") / "legends.json"
+    def _chapter_for(self, chapter_index):
+        return self.chapters[chapter_index % len(self.chapters)]
+
+    def _chapter_opening(self, world):
+        return self._chapter_for(world["chapter_index"])["opening"]
+
+    def _load_chapters(self, chapters_path):
+        path = Path(chapters_path) if chapters_path else Path(__file__).with_name("prompts") / "chapters.json"
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             data = []
-        legends = data.get("legends") if isinstance(data, dict) else data
-        if isinstance(legends, list) and legends:
+        chapters = data.get("chapters") if isinstance(data, dict) else data
+        if isinstance(chapters, list) and chapters:
             cleaned = []
-            for item in legends:
+            for item in chapters:
                 if not isinstance(item, dict):
                     continue
                 try:
                     cleaned.append({
-                        "legend": self._limit(str(item["legend"]).strip(), 160),
-                        "twist": self._limit(str(item["twist"]).strip(), 180),
-                        "reveal": self._limit(str(item["reveal"]).strip(), 180),
+                        "opening": self._limit(str(item["opening"]).strip(), 220),
+                        "ending": self._limit(str(item["ending"]).strip(), 220),
                     })
                 except KeyError:
                     continue
@@ -1148,19 +1174,16 @@ class GameService:
                 return cleaned
         return [
             {
-                "legend": "昨夜,镇上所有的钟停在了同一秒。",
-                "twist": "{names}发现停钟不是坏掉,而是在等一口会报时的锅醒来。",
-                "reveal": "{names}揭开真相: 所有钟都在替一只迟到的猫保密。",
+                "opening": "昨夜,镇上所有的钟停在了同一秒,只有一口铜锅还在准点打嗝。",
+                "ending": "{names}终于确认: 钟不是停了,它们只是把时间夹进了那口铜锅的锅盖里。",
             },
             {
-                "legend": "广场喷泉每天吐出一张写着明天的煎饼。",
-                "twist": "{names}发现煎饼背面有同一个咬痕,像某种地图。",
-                "reveal": "{names}终于看懂: 喷泉只是想找回它丢失的早餐。",
+                "opening": "广场喷泉每天吐出一张写着明天的煎饼,但今天的煎饼只写了一个问号。",
+                "ending": "{names}把问号摊平,发现明天其实是一顿迟到的早餐。",
             },
             {
-                "legend": "每到黄昏,影子都会排队去邮局寄信。",
-                "twist": "{names}截住一封影子信,里面只写着别相信脚后跟。",
-                "reveal": "{names}确认真相: 邮局局长其实是一盏怕黑的路灯。",
+                "opening": "每到黄昏,影子都会排队去邮局寄信,信封上却没有收件人。",
+                "ending": "{names}拆开最后一封影子信,发现收件人一直是这座怕黑的邮局。",
             },
         ]
 
