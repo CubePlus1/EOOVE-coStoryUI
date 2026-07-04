@@ -12,10 +12,10 @@ import {
 } from './mock/story';
 
 type ViewMode = 'book' | 'phone' | 'card';
-type PhonePhase = 'draw' | 'writing' | 'reveal';
+type PhonePhase = 'draw' | 'writing' | 'result';
 type Face =
   | { type: 'plate'; title: string; sub: string; epigraph: string }
-  | { type: 'legend'; legend: string; clueCount: number; nextTwistAt: number; nextRevealAt: number }
+  | { type: 'chapter'; opening: string }
   | { type: 'template'; character: MockStoryState['template'] }
   | { type: 'entry'; act: Act; folio: number; names: string }
   | { type: 'cast'; characters: Character[] }
@@ -132,7 +132,7 @@ export function App() {
         }
         setJoinResult(result);
         setFeatureAct(next.acts.find((act) => act.id === result.firstActId) ?? null);
-        setPhase('reveal');
+        setPhase('result');
         setOpened(true);
         setFlipped(Math.max(2, Math.ceil((next.acts.length + 2) / 2)));
         return next;
@@ -197,11 +197,11 @@ export function App() {
               <span className="stage-seal">E</span>
               <div>
                 <h2>{brandTitle}</h2>
-                <p>{story.world.legend}</p>
+                <p>本篇: {story.world.chapterOpening}</p>
               </div>
             </div>
             <div className="stage-meta">
-              <span>{flipped} / {sheetCount} sheets</span>
+              <span>EchoLog live</span>
               <span className="live-dot" title="EchoLog live" />
             </div>
           </header>
@@ -326,13 +326,13 @@ function FaceContent({ face }: { face: Face }) {
       </div>
     );
   }
-  if (face.type === 'legend') {
+  if (face.type === 'chapter') {
     return (
       <div className="leaf-inner era-cover">
-        <div className="era-year">当前传说</div>
-        <div className="era-name">{face.legend}</div>
+        <div className="era-year">本篇开头</div>
+        <div className="era-name">{face.opening}</div>
         <div className="era-orn" />
-        <div className="era-count">{face.clueCount}/{face.nextTwistAt} 至下次转折 · {face.nextRevealAt} 至真相</div>
+        <div className="era-count">EchoLog Chapter Opening</div>
       </div>
     );
   }
@@ -382,7 +382,7 @@ function FaceContent({ face }: { face: Face }) {
   }
   return (
     <div className={`leaf-inner entry-page ${face.act.type}`}>
-      <div className="entry-date">{face.act.type.toUpperCase()} · #{face.act.seq}</div>
+      <div className="entry-date">{labelForActType(face.act.type)}</div>
       <h3 className="entry-title">{face.act.chronicle}</h3>
       <div className="entry-rule" />
       <div className="entry-text">{face.act.narrative}</div>
@@ -501,8 +501,8 @@ function PhoneJoin({
             <h1>EchoLog 正在把你写进去...</h1>
           </motion.div>
         )}
-        {phase === 'reveal' && (
-          <motion.div className="phone-scroll reveal" key="reveal" {...pageMotion}>
+        {phase === 'result' && (
+          <motion.div className="phone-scroll result" key="result" {...pageMotion}>
             <p className="entry-date">First Echo</p>
             <h1>你已入页</h1>
             <p>{featureAct?.narrative ?? '第一幕正在显影。'}</p>
@@ -521,7 +521,7 @@ function EndingCard({ character }: { character: Character | null }) {
         <span className="stage-seal">E</span>
         <p className="entry-date">EchoLog Ending</p>
         <h1>{character?.name ?? '煎饼侠·王'}</h1>
-        <p>你把最后一张线索票塞进钟楼门缝。后来的人说,每当谜题跑偏,门缝里都会飘出一股刚出锅的葱香。</p>
+        <p>你把篇章终章票塞进钟楼门缝。后来的人说,每当谜题跑偏,门缝里都会飘出一股刚出锅的葱香。</p>
         <div className="qr-mark">EchoLog</div>
       </article>
     </section>
@@ -538,11 +538,8 @@ function buildFaces(story: MockStoryState): Face[] {
       epigraph: '开放世界不会结算。\n它只把每一次撞见,\n折成下一页回声。',
     },
     {
-      type: 'legend',
-      legend: story.world.legend,
-      clueCount: story.world.clueCount,
-      nextTwistAt: story.world.nextTwistAt,
-      nextRevealAt: story.world.nextRevealAt,
+      type: 'chapter',
+      opening: story.world.chapterOpening,
     },
     { type: 'template', character: story.template },
   ];
@@ -570,7 +567,7 @@ function buildFaces(story: MockStoryState): Face[] {
 function timelineNodes(faces: Face[]): Array<{ label: string; faceIndex: number }> {
   const nodes = [
     { label: '封面', faceIndex: 0 },
-    { label: '传说', faceIndex: 1 },
+    { label: '本篇', faceIndex: 1 },
     { label: '抽卡', faceIndex: 2 },
   ];
   const firstEntry = faces.findIndex((face) => face.type === 'entry');
@@ -644,10 +641,19 @@ function setupDust(canvas: HTMLCanvasElement | null): void {
 
 function sealFor(type: Act['type']): string {
   return {
+    opening: '启',
     act: '记',
     beat: '节',
-    twist: '转',
-    reveal: '真',
+    ending: '终',
+  }[type];
+}
+
+function labelForActType(type: Act['type']): string {
+  return {
+    opening: '本篇开头',
+    act: '撞见幕',
+    beat: '节拍幕',
+    ending: '本篇完',
   }[type];
 }
 

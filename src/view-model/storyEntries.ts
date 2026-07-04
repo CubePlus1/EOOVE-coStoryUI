@@ -12,7 +12,7 @@ export interface StoryEntry {
 export function toStoryEntry(act: Act): StoryEntry {
   return {
     id: act.id,
-    title: `线索 ${act.seq}`,
+    title: `篇章 ${act.seq}`,
     text: act.narrative,
     chronicle: act.chronicle,
     type: act.type,

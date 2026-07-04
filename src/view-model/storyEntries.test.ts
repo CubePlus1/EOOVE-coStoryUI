@@ -16,7 +16,7 @@ describe('story entry view model v2', () => {
 
     expect(entry).toEqual({
       id: act.id,
-      title: '线索 135',
+      title: `篇章 ${act.seq}`,
       text: act.narrative,
       chronicle: act.chronicle,
       type: act.type,
@@ -32,7 +32,7 @@ describe('story entry view model v2', () => {
     const entries = getWallStoryEntries(story, 2);
 
     expect(entries).toHaveLength(2);
-    expect(entries.every((entry) => entry.title.startsWith('线索'))).toBe(true);
+    expect(entries.every((entry) => entry.title.startsWith('篇章'))).toBe(true);
   });
 
   it('uses the same entry shape for world and personal feeds', () => {
