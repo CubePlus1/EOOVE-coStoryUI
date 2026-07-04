@@ -1,10 +1,9 @@
-export type ActType = 'act' | 'twist' | 'reveal' | 'beat';
+export type ActType = 'opening' | 'act' | 'beat' | 'ending';
 
 export interface WorldState {
-  legend: string;
-  clueCount: number;
-  nextTwistAt: number;
-  nextRevealAt: number;
+  chapterOpening: string;
+  fillCount: number;
+  fillTarget: number;
   actSeq: number;
 }
 
@@ -43,7 +42,7 @@ export interface MockStoryState {
   characters: Character[];
   nextActId: number;
   nextCharacterId: number;
-  legendIndex: number;
+  chapterIndex: number;
 }
 
 export interface JoinInput {
@@ -72,35 +71,30 @@ export type JoinResult =
       };
     };
 
-const TWIST_AT = 8;
-const REVEAL_AT = 20;
+const FILL_TARGET = 12;
 const rejectedName = '这个名字被世界吞掉了,换一个吧';
 const sensitiveWords = ['暴力', '杀', '死', '血', '仇'];
 
-const legends = [
+const chapters = [
   {
-    text: '昨夜,镇上所有的钟停在了同一秒。',
-    twist: '后来大家才发现,停住的不是钟,而是每个人藏起来的一句实话。',
-    reveal: '真相揭开:钟匠把全镇的秘密拧进发条,只为让迟到的道歉赶上今天。',
+    opening: '今天早上,镇上所有的钟停在了同一秒。',
+    ending: '本篇完:大家终于发现,钟停住只是因为煎饼侠·王把钟楼当成了巨型煎饼锅。',
   },
   {
-    text: '井底每天早晨都会准时寄出一封空白信。',
-    twist: '后来大家才发现,空白信遇到撒谎的人就会长出字。',
-    reveal: '真相揭开:井底住着一台旧打印机,它只会打印被大家假装忘记的愿望。',
+    opening: '井底每天早晨都会准时寄出一封空白信。',
+    ending: '本篇完:空白信点名了所有路过的人,最后被梅老板拿去垫豆浆杯。',
   },
   {
-    text: '集市上所有糖葫芦都指向北方。',
-    twist: '后来大家才发现,北方不是方向,是一位从没付钱的客人。',
-    reveal: '真相揭开:糖衣里封着失物招领处的罗盘,它想把每个人带回丢东西的那天。',
+    opening: '集市上所有糖葫芦都指向北方。',
+    ending: '本篇完:北方原来是一张欠条,签名处写满了本篇出场者的名字。',
   },
 ];
 
 export function createMockWorld(override: Partial<WorldState> = {}): MockStoryState {
   const world: WorldState = {
-    legend: legends[0].text,
-    clueCount: 5,
-    nextTwistAt: TWIST_AT,
-    nextRevealAt: REVEAL_AT,
+    chapterOpening: chapters[0].opening,
+    fillCount: 3,
+    fillTarget: FILL_TARGET,
     actSeq: 137,
     ...override,
   };
@@ -115,6 +109,15 @@ export function createMockWorld(override: Partial<WorldState> = {}): MockStorySt
       tagOptions: ['嘴快', '护短', '怕冷', '嘴硬', '会装', '爱捡破烂'],
     },
     acts: [
+      {
+        id: 134,
+        seq: 134,
+        type: 'opening',
+        narrative: chapters[0].opening,
+        chronicle: '本篇开头:全镇钟声同时停摆。',
+        involved: [],
+        importance: 5,
+      },
       {
         id: 135,
         seq: 135,
@@ -183,7 +186,7 @@ export function createMockWorld(override: Partial<WorldState> = {}): MockStorySt
     ],
     nextActId: 140,
     nextCharacterId: 5,
-    legendIndex: 0,
+    chapterIndex: 0,
   };
 }
 
@@ -210,15 +213,14 @@ export function joinMockWorld(world: MockStoryState, input: JoinInput): JoinResu
     lastSeenAct: world.world.actSeq,
   };
   world.characters.push(character);
-  const act = appendAct(world, {
+  const act = appendMiddleAct(world, {
     type: 'act',
-    narrative: `${character.name}一脚踩进${world.world.legend}的传闻里,刚抬头就撞上了@煎饼侠·王的命运。两人决定先把停住的钟当成煎饼模具研究一下。`,
-    chronicle: `${character.name}入场,钟声多出一枚脚印。`,
+    narrative: `${character.name}一脚踩进“${world.world.chapterOpening}”的情境里,刚抬头就撞上了@煎饼侠·王的命运。两人决定先把停住的钟当成煎饼模具研究一下。`,
+    chronicle: `${character.name}入场,本篇多出一枚脚印。`,
     involved: [charId],
     importance: 4,
   });
   character.lastSeenAct = act.seq;
-  advanceClue(world, [charId]);
 
   return {
     accepted: true,
@@ -232,14 +234,53 @@ export function joinMockWorld(world: MockStoryState, input: JoinInput): JoinResu
 
 export function tickMockWorld(world: MockStoryState, hint = '风把一张没有署名的收据吹到钟楼门口。'): void {
   const involved = pickColdCharacters(world, 3).map((character) => character.charId);
-  appendAct(world, {
+  appendMiddleAct(world, {
     type: 'beat',
-    narrative: `${involved.map((id) => characterName(world, id)).join('、')}撞见了新线索: ${hint} 他们围着“${world.world.legend}”争了半天,最后一致认为先找个会修锅的人。`,
+    narrative: `${involved.map((id) => characterName(world, id)).join('、')}撞见了新幕: ${hint} 这事仍发生在“${world.world.chapterOpening}”之内,大家吵了半天,最后一致认为先找个会修锅的人。`,
     chronicle: `节拍幕: ${hint}`,
     involved,
     importance: 3,
   });
-  advanceClue(world, involved);
+}
+
+function appendMiddleAct(
+  world: MockStoryState,
+  act: Omit<Act, 'id' | 'seq'>,
+): Act {
+  const created = appendAct(world, act);
+  world.world.fillCount += 1;
+  for (const charId of created.involved) {
+    const character = world.characters.find((item) => item.charId === charId);
+    if (character) {
+      character.lastSeenAct = created.seq;
+    }
+  }
+  if (world.world.fillCount >= world.world.fillTarget) {
+    finishChapter(world, created.involved);
+  }
+  return created;
+}
+
+function finishChapter(world: MockStoryState, involved: string[]): void {
+  const chapter = chapters[world.chapterIndex % chapters.length];
+  const named = chapterCast(world).join('、') || involved.map((id) => characterName(world, id)).join('、') || '所有路过的人';
+  appendAct(world, {
+    type: 'ending',
+    narrative: `${chapter.ending} 被点名的有:${named}。`,
+    chronicle: '本篇完,终章票打印。',
+    involved,
+    importance: 5,
+  });
+  world.chapterIndex = (world.chapterIndex + 1) % chapters.length;
+  world.world.fillCount = 0;
+  world.world.chapterOpening = chapters[world.chapterIndex].opening;
+  appendAct(world, {
+    type: 'opening',
+    narrative: world.world.chapterOpening,
+    chronicle: '下一篇开头自动接上。',
+    involved: [],
+    importance: 5,
+  });
 }
 
 function appendAct(
@@ -254,42 +295,21 @@ function appendAct(
   };
   world.nextActId += 1;
   world.acts.push(created);
-  for (const charId of created.involved) {
-    const character = world.characters.find((item) => item.charId === charId);
-    if (character) {
-      character.lastSeenAct = created.seq;
-    }
-  }
   return created;
 }
 
-function advanceClue(world: MockStoryState, involved: string[]): void {
-  world.world.clueCount += 1;
-  const legend = legends[world.legendIndex % legends.length];
-  if (world.world.clueCount === REVEAL_AT) {
-    appendAct(world, {
-      type: 'reveal',
-      narrative: legend.reveal,
-      chronicle: '真相公告贴满钟楼。',
-      involved,
-      importance: 5,
-    });
-    world.legendIndex = (world.legendIndex + 1) % legends.length;
-    world.world.legend = legends[world.legendIndex].text;
-    world.world.clueCount = 0;
-    return;
+function chapterCast(world: MockStoryState): string[] {
+  const ids = new Set<string>();
+  for (const act of world.acts) {
+    if (act.type === 'opening') {
+      ids.clear();
+      continue;
+    }
+    for (const id of act.involved) {
+      ids.add(id);
+    }
   }
-
-  if (world.world.clueCount % TWIST_AT === 0) {
-    world.world.legend = legend.twist;
-    appendAct(world, {
-      type: 'twist',
-      narrative: `${legend.twist} ${involved.map((id) => characterName(world, id)).join('、')}同时假装早就知道。`,
-      chronicle: '传说转折,谜题换了个姿势。',
-      involved,
-      importance: 5,
-    });
-  }
+  return [...ids].map((id) => characterName(world, id));
 }
 
 function pickColdCharacters(world: MockStoryState, count: number): Character[] {

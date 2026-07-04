@@ -1,15 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import {
-  BookOpenText,
-  ChevronRight,
-  Landmark,
-  MonitorUp,
-  Puzzle,
-  ScrollText,
-  Sparkles,
-  Ticket,
-  UserRoundPen,
-} from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { BookOpenText, ChevronLeft, ChevronRight, ScrollText, Sparkles, UserRoundPen } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   type Act,
@@ -20,71 +10,108 @@ import {
   joinMockWorld,
   tickMockWorld,
 } from './mock/story';
-import {
-  getPersonalStoryEntries,
-  getStoryFlowEntries,
-  getWallStoryEntries,
-  type StoryEntry,
-} from './view-model/storyEntries';
 
-type ViewMode = 'phone' | 'wall' | 'card';
-type PhonePhase = 'draw' | 'writing' | 'reveal' | 'world';
-type StoryTab = 'world' | 'mine';
+type ViewMode = 'book' | 'phone' | 'card';
+type PhonePhase = 'draw' | 'writing' | 'result';
+type Face =
+  | { type: 'plate'; title: string; sub: string; epigraph: string }
+  | { type: 'chapter'; opening: string }
+  | { type: 'template'; character: MockStoryState['template'] }
+  | { type: 'entry'; act: Act; folio: number; names: string }
+  | { type: 'cast'; characters: Character[] }
+  | { type: 'ending'; title: string; text: string }
+  | { type: 'blank' };
+
+const brandTitle = 'EchoLog';
+const brandSub = 'Every echo becomes a page';
 
 export function App() {
   const [view, setView] = useState<ViewMode>(() => {
     const viewParam = new URLSearchParams(window.location.search).get('view');
-    return viewParam === 'phone' || viewParam === 'card' || viewParam === 'wall' ? viewParam : 'wall';
+    return viewParam === 'phone' || viewParam === 'card' || viewParam === 'book' || viewParam === 'wall' ? (viewParam === 'wall' ? 'book' : viewParam) : 'book';
   });
   const [story, setStory] = useState<MockStoryState>(() => createMockWorld());
+  const [opened, setOpened] = useState(false);
+  const [flipped, setFlipped] = useState(0);
   const [phase, setPhase] = useState<PhonePhase>('draw');
-  const [tab, setTab] = useState<StoryTab>('world');
   const [nameEdit, setNameEdit] = useState('');
   const [selectedTag, setSelectedTag] = useState('');
   const [email, setEmail] = useState('');
   const [joinResult, setJoinResult] = useState<Extract<JoinResult, { accepted: true }> | null>(null);
   const [joinError, setJoinError] = useState('');
   const [featureAct, setFeatureAct] = useState<Act | null>(null);
-  const [legendFlash, setLegendFlash] = useState<Act | null>(null);
+  const dragStartX = useRef<number | null>(null);
+  const bookRef = useRef<HTMLDivElement | null>(null);
+  const dustRef = useRef<HTMLCanvasElement | null>(null);
+
+  const faces = useMemo(() => buildFaces(story), [story]);
+  const sheetCount = faces.length / 2;
+  const currentFace = flipped * 2;
+  const activeSection = activeTimelineIndex(faces, currentFace);
+  const joinedCharacter = joinResult
+    ? story.characters.find((character) => character.charId === joinResult.charId) ?? null
+    : null;
 
   useEffect(() => {
     const interval = window.setInterval(() => {
-      if (document.hidden || phase === 'writing') {
+      if (document.hidden) {
         return;
       }
       setStory((previous) => {
         const next = cloneStory(previous);
-        const previousLatest = next.acts.at(-1)?.id;
         tickMockWorld(next);
-        const latest = next.acts.at(-1);
-        if (latest && latest.id !== previousLatest && (latest.type === 'twist' || latest.type === 'reveal')) {
-          setLegendFlash(latest);
-          window.setTimeout(() => setLegendFlash(null), 3600);
-        }
         return next;
       });
-    }, 5600);
+    }, 6500);
     return () => window.clearInterval(interval);
-  }, [phase]);
+  }, []);
 
-  const joinedCharacter = useMemo(() => {
-    if (!joinResult) {
-      return null;
-    }
-    return story.characters.find((character) => character.charId === joinResult.charId) ?? null;
-  }, [joinResult, story.characters]);
-  const wallEntries = useMemo(() => getWallStoryEntries(story), [story]);
-  const worldEntries = useMemo(() => getStoryFlowEntries(story), [story]);
-  const personalEntries = useMemo(
-    () => (joinResult ? getPersonalStoryEntries(story, joinResult.charId) : []),
-    [joinResult, story],
-  );
+  useEffect(() => {
+    setFlipped((value) => Math.min(value, sheetCount));
+  }, [sheetCount]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (view !== 'book' || !opened) {
+        return;
+      }
+      if (event.key === 'ArrowRight' || event.key === ' ' || event.key === 'PageDown') {
+        event.preventDefault();
+        flipTo(flipped + 1);
+      }
+      if (event.key === 'ArrowLeft' || event.key === 'PageUp') {
+        event.preventDefault();
+        flipTo(flipped - 1);
+      }
+      if (event.key === 'Home') {
+        flipTo(0);
+      }
+      if (event.key === 'End') {
+        flipTo(sheetCount);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [flipped, opened, sheetCount, view]);
+
+  useEffect(() => {
+    setupDust(dustRef.current);
+  }, []);
 
   function switchView(nextView: ViewMode) {
     setView(nextView);
     const url = new URL(window.location.href);
     url.searchParams.set('view', nextView);
     window.history.replaceState(null, '', url);
+  }
+
+  function flipTo(target: number) {
+    setFlipped(Math.max(0, Math.min(sheetCount, target)));
+  }
+
+  function openBook() {
+    setOpened(true);
+    window.setTimeout(() => flipTo(1), 550);
   }
 
   function submitJoin() {
@@ -95,10 +122,7 @@ export function App() {
         const next = cloneStory(previous);
         const result = joinMockWorld(next, {
           templateId: next.template.templateId,
-          edits: {
-            name: nameEdit,
-            tagSwap: selectedTag,
-          },
+          edits: { name: nameEdit, tagSwap: selectedTag },
           email,
         });
         if (!result.accepted) {
@@ -106,330 +130,531 @@ export function App() {
           setPhase('draw');
           return next;
         }
-        const firstAct = next.acts.find((act) => act.id === result.firstActId) ?? null;
         setJoinResult(result);
-        setFeatureAct(firstAct);
-        setPhase('reveal');
+        setFeatureAct(next.acts.find((act) => act.id === result.firstActId) ?? null);
+        setPhase('result');
+        setOpened(true);
+        setFlipped(Math.max(2, Math.ceil((next.acts.length + 2) / 2)));
         return next;
       });
-    }, 900);
+    }, 850);
   }
 
-  const modeButtons = (
+  function handlePointerMove(event: React.PointerEvent<HTMLDivElement>) {
+    if (event.pointerType === 'touch' || !bookRef.current) {
+      return;
+    }
+    const nx = event.clientX / window.innerWidth - 0.5;
+    const ny = event.clientY / window.innerHeight - 0.5;
+    bookRef.current.style.setProperty('--tiltY', `${nx * 14}deg`);
+    bookRef.current.style.setProperty('--tiltX', `${8 - ny * 10}deg`);
+  }
+
+  function handleWheel(event: React.WheelEvent<HTMLElement>) {
+    if (Math.abs(event.deltaY) < 12 && Math.abs(event.deltaX) < 12) {
+      return;
+    }
+    event.deltaY > 0 || event.deltaX > 0 ? flipTo(flipped + 1) : flipTo(flipped - 1);
+  }
+
+  function handlePointerUp(event: React.PointerEvent<HTMLElement>) {
+    if (dragStartX.current === null) {
+      return;
+    }
+    const delta = event.clientX - dragStartX.current;
+    dragStartX.current = null;
+    if (Math.abs(delta) < 50) {
+      return;
+    }
+    delta < 0 ? flipTo(flipped + 1) : flipTo(flipped - 1);
+  }
+
+  return (
+    <main className="liunianzhi-shell">
+      <canvas id="dust" ref={dustRef} aria-hidden="true" />
+      <ModeSwitch view={view} onSwitch={switchView} />
+
+      <AnimatePresence>
+        {view === 'book' && !opened && (
+          <motion.section className="prologue" key="prologue" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+            <div className="prologue-inner">
+              <h1 className="prologue-title">{brandTitle}</h1>
+              <p className="prologue-sub">{brandSub}</p>
+              <p className="prologue-epigraph">同一个谜题,被所有角色翻成不同的回声。</p>
+              <button className="open-book" type="button" onClick={openBook}>
+                <span className="open-book-seal">启</span>
+                <span className="open-book-text">打开 EchoLog</span>
+              </button>
+            </div>
+          </motion.section>
+        )}
+      </AnimatePresence>
+
+      {view === 'book' && opened && (
+        <section className="stage">
+          <header className="stage-head">
+            <div className="stage-brand">
+              <span className="stage-seal">E</span>
+              <div>
+                <h2>{brandTitle}</h2>
+                <p>本篇: {story.world.chapterOpening}</p>
+              </div>
+            </div>
+            <div className="stage-meta">
+              <span>EchoLog live</span>
+              <span className="live-dot" title="EchoLog live" />
+            </div>
+          </header>
+
+          <section
+            className="book-scene"
+            aria-label="EchoLog 3D book"
+            onPointerMove={handlePointerMove}
+            onPointerDown={(event) => {
+              dragStartX.current = event.clientX;
+            }}
+            onPointerUp={handlePointerUp}
+            onWheel={handleWheel}
+          >
+            <div className="book" ref={bookRef}>
+              <div className="book-spine" aria-hidden="true" />
+              <div className="book-edge-left" aria-hidden="true" />
+              <div className="book-edge-right" aria-hidden="true" />
+              <div className="pages">
+                {Array.from({ length: sheetCount }, (_, index) => (
+                  <Sheet
+                    back={faces[index * 2 + 1]}
+                    flipped={index < flipped}
+                    front={faces[index * 2]}
+                    index={index}
+                    key={index}
+                    total={sheetCount}
+                  />
+                ))}
+              </div>
+            </div>
+          </section>
+
+          <BookControls
+            activeIndex={activeSection}
+            faces={faces}
+            flipped={flipped}
+            onFlip={flipTo}
+            sheetCount={sheetCount}
+          />
+        </section>
+      )}
+
+      {view === 'phone' && (
+        <PhoneJoin
+          email={email}
+          error={joinError}
+          featureAct={featureAct}
+          nameEdit={nameEdit}
+          phase={phase}
+          selectedTag={selectedTag}
+          story={story}
+          onEmailChange={setEmail}
+          onNameChange={setNameEdit}
+          onOpenBook={() => switchView('book')}
+          onSubmit={submitJoin}
+          onTagChange={setSelectedTag}
+        />
+      )}
+
+      {view === 'card' && (
+        <EndingCard character={joinedCharacter} />
+      )}
+    </main>
+  );
+}
+
+function ModeSwitch({ onSwitch, view }: { onSwitch: (view: ViewMode) => void; view: ViewMode }) {
+  return (
     <nav className="mode-switch" aria-label="展示模式">
-      <button className={view === 'phone' ? 'active' : ''} type="button" onClick={() => switchView('phone')}>
+      <button className={view === 'book' ? 'active' : ''} type="button" onClick={() => onSwitch('book')}>
+        <BookOpenText size={17} />
+        卷册
+      </button>
+      <button className={view === 'phone' ? 'active' : ''} type="button" onClick={() => onSwitch('phone')}>
         <UserRoundPen size={17} />
         H5
       </button>
-      <button className={view === 'wall' ? 'active' : ''} type="button" onClick={() => switchView('wall')}>
-        <MonitorUp size={17} />
-        大屏
-      </button>
-      <button className={view === 'card' ? 'active' : ''} type="button" onClick={() => switchView('card')}>
+      <button className={view === 'card' ? 'active' : ''} type="button" onClick={() => onSwitch('card')}>
         <ScrollText size={17} />
         结局卡
       </button>
     </nav>
   );
+}
 
+function Sheet({ back, flipped, front, index, total }: {
+  back: Face;
+  flipped: boolean;
+  front: Face;
+  index: number;
+  total: number;
+}) {
+  const depth = flipped ? total - index : index;
+  const zIndex = flipped ? index + 1 : total - index;
   return (
-    <main className="chronicle-shell">
-      <div className="paper-field" aria-hidden="true" />
-      {modeButtons}
-
-      <AnimatePresence mode="wait">
-        {view === 'wall' && (
-          <motion.section key="wall" className="wall-stage" {...pageMotion}>
-            <LegendBanner story={story} />
-            <section className="wall-flow" aria-label="共享故事流">
-              <div className="wall-title">
-                <p className="eyebrow">EchoLog · 开放世界</p>
-                <h1>所有角色围着同一个谜题越跑越偏</h1>
-              </div>
-              <div className="story-column">
-                {wallEntries.map((entry, index) => (
-                  <StoryLine entry={entry} key={entry.id} featured={index === wallEntries.length - 1} />
-                ))}
-              </div>
-            </section>
-            <ChronicleRibbon acts={story.acts} />
-            <CharacterWall story={story} highlightCharId={joinResult?.charId} />
-          </motion.section>
-        )}
-
-        {view === 'phone' && (
-          <motion.section key="phone" className="phone-scene" {...pageMotion}>
-            <div className="phone-frame">
-              <LegendBanner story={story} compact />
-              <AnimatePresence mode="wait">
-                {phase === 'draw' && (
-                  <DrawCardPage
-                    email={email}
-                    error={joinError}
-                    nameEdit={nameEdit}
-                    selectedTag={selectedTag}
-                    story={story}
-                    onEmailChange={setEmail}
-                    onNameChange={setNameEdit}
-                    onSubmit={submitJoin}
-                    onTagChange={setSelectedTag}
-                  />
-                )}
-                {phase === 'writing' && <WritingPage />}
-                {phase === 'reveal' && (
-                  <RevealPage
-                    act={featureAct}
-                    character={joinedCharacter}
-                    onStay={() => setPhase('world')}
-                    onWall={() => switchView('wall')}
-                  />
-                )}
-                {phase === 'world' && (
-                  <WorldPage
-                    personalEntries={personalEntries}
-                    tab={tab}
-                    worldEntries={worldEntries}
-                    onTabChange={setTab}
-                  />
-                )}
-              </AnimatePresence>
-            </div>
-          </motion.section>
-        )}
-
-        {view === 'card' && (
-          <motion.section key="card" className="ending-scene" {...pageMotion}>
-            <article className="ending-card">
-              <div className="seal">终章</div>
-              <p className="eyebrow">开放世界仍在继续</p>
-              <h1>{joinedCharacter?.name ?? '煎饼侠·王'}</h1>
-              <p className="ending-copy">
-                你把最后一张线索票塞进钟楼门缝。后来的人说,每当谜题跑偏,门缝里都会飘出一股刚出锅的葱香。
-              </p>
-              <div className="qr-mark">EchoLog</div>
-              <button className="primary-action" type="button">
-                <Ticket size={18} />
-                保存长图
-              </button>
-            </article>
-          </motion.section>
-        )}
-      </AnimatePresence>
-
-      <AnimatePresence>
-        {legendFlash && (
-          <motion.div className={`legend-takeover ${legendFlash.type}`} {...fadeMotion}>
-            <motion.div initial={{ scale: 0.9, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={springy}>
-              <Sparkles size={38} />
-              <h2>{legendFlash.type === 'reveal' ? '真相公告' : '传说转折'}</h2>
-              <p>{legendFlash.narrative}</p>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-    </main>
+    <div
+      className={`sheet ${flipped ? 'flipped' : ''}`}
+      style={{ zIndex, '--sheet-depth': `${depth * -0.55}px` } as React.CSSProperties}
+    >
+      <div className="leaf front">
+        <FaceContent face={front} />
+      </div>
+      <div className="leaf back">
+        <FaceContent face={back} />
+      </div>
+    </div>
   );
 }
 
-function DrawCardPage({
+function FaceContent({ face }: { face: Face }) {
+  if (face.type === 'blank') {
+    return <div className="leaf-inner" />;
+  }
+  if (face.type === 'plate') {
+    return (
+      <div className="leaf-inner plate">
+        <div className="plate-title">{face.title}</div>
+        <div className="era-orn" />
+        <div className="plate-sub">{face.sub}</div>
+        <p className="plate-epigraph">{face.epigraph}</p>
+      </div>
+    );
+  }
+  if (face.type === 'chapter') {
+    return (
+      <div className="leaf-inner era-cover">
+        <div className="era-year">本篇开头</div>
+        <div className="era-name">{face.opening}</div>
+        <div className="era-orn" />
+        <div className="era-count">EchoLog Chapter Opening</div>
+      </div>
+    );
+  }
+  if (face.type === 'template') {
+    return (
+      <div className="leaf-inner entry-page">
+        <div className="entry-date">随机角色卡</div>
+        <h3 className="entry-title">{face.character.name}</h3>
+        <div className="entry-rule" />
+        <div className="entry-text">
+          {face.character.profile}
+          <br />
+          <br />
+          标签: {face.character.tags.join(' / ')}
+        </div>
+        <div className="entry-foot">
+          <span className="mood-seal">卡</span>
+          <span className="folio">EchoLog Template</span>
+        </div>
+      </div>
+    );
+  }
+  if (face.type === 'cast') {
+    return (
+      <div className="leaf-inner cast-page">
+        <div className="entry-date">角色墙</div>
+        <h3 className="entry-title">仍在场的人</h3>
+        <div className="cast-list">
+          {face.characters.map((character) => (
+            <article key={character.charId}>
+              <strong>{character.name}</strong>
+              <span>{character.tags.slice(0, 3).join(' / ')}</span>
+            </article>
+          ))}
+        </div>
+      </div>
+    );
+  }
+  if (face.type === 'ending') {
+    return (
+      <div className="leaf-inner plate">
+        <div className="plate-title">{face.title}</div>
+        <div className="era-orn" />
+        <p className="plate-epigraph">{face.text}</p>
+      </div>
+    );
+  }
+  return (
+    <div className={`leaf-inner entry-page ${face.act.type}`}>
+      <div className="entry-date">{labelForActType(face.act.type)}</div>
+      <h3 className="entry-title">{face.act.chronicle}</h3>
+      <div className="entry-rule" />
+      <div className="entry-text">{face.act.narrative}</div>
+      <div className="entry-foot">
+        <span className="mood-seal">{sealFor(face.act.type)}</span>
+        <span className="folio">第 {face.folio} 页 · {face.names}</span>
+      </div>
+    </div>
+  );
+}
+
+function BookControls({ activeIndex, faces, flipped, onFlip, sheetCount }: {
+  activeIndex: number;
+  faces: Face[];
+  flipped: number;
+  onFlip: (target: number) => void;
+  sheetCount: number;
+}) {
+  const nodes = timelineNodes(faces);
+  return (
+    <>
+      <div className="controls">
+        <button className="nav-btn" disabled={flipped === 0} type="button" onClick={() => onFlip(flipped - 1)}>
+          <ChevronLeft size={16} />
+          前页
+        </button>
+        <div className="timeline" role="tablist" aria-label="EchoLog sections">
+          {nodes.map((node, index) => (
+            <button
+              className={`tl-node ${index === activeIndex ? 'active' : ''}`}
+              key={node.label}
+              type="button"
+              onClick={() => onFlip(Math.floor(node.faceIndex / 2) + (node.faceIndex % 2))}
+            >
+              {node.label}
+            </button>
+          ))}
+        </div>
+        <button className="nav-btn" disabled={flipped === sheetCount} type="button" onClick={() => onFlip(flipped + 1)}>
+          后页
+          <ChevronRight size={16} />
+        </button>
+      </div>
+      <footer className="stage-foot">
+        <span>← → 翻页 · 拖动或滚轮亦可 · 移动鼠标可环视</span>
+      </footer>
+    </>
+  );
+}
+
+function PhoneJoin({
   email,
   error,
+  featureAct,
   nameEdit,
+  phase,
   selectedTag,
   story,
   onEmailChange,
   onNameChange,
+  onOpenBook,
   onSubmit,
   onTagChange,
 }: {
   email: string;
   error: string;
+  featureAct: Act | null;
   nameEdit: string;
+  phase: PhonePhase;
   selectedTag: string;
   story: MockStoryState;
   onEmailChange: (value: string) => void;
   onNameChange: (value: string) => void;
+  onOpenBook: () => void;
   onSubmit: () => void;
   onTagChange: (value: string) => void;
 }) {
   return (
-    <motion.div className="phone-page draw-page" key="draw" {...pageMotion}>
-      <div className="card-stack">
-        <motion.article className="draw-card" initial={{ rotate: -2, y: 14 }} animate={{ rotate: 0, y: 0 }} transition={springy}>
-          <div className="ticket-edge">随机角色卡</div>
-          <h1>{nameEdit || story.template.name}</h1>
-          <p>{story.template.profile}</p>
-          <div className="tag-row">
-            {(selectedTag ? [selectedTag, ...story.template.tags.filter((tag) => tag !== selectedTag).slice(0, 2)] : story.template.tags).map((tag) => (
-              <span key={tag}>{tag}</span>
-            ))}
-          </div>
-        </motion.article>
-      </div>
-
-      <label className="field-line">
-        改名
-        <input maxLength={8} value={nameEdit} onChange={(event) => onNameChange(event.target.value)} placeholder="8字以内" />
-      </label>
-
-      <div className="tag-picker" aria-label="换性格标签">
-        {story.template.tagOptions.map((tag) => (
-          <button className={selectedTag === tag ? 'active' : ''} key={tag} type="button" onClick={() => onTagChange(tag)}>
-            {tag}
-          </button>
-        ))}
-      </div>
-
-      <label className="field-line">
-        邮箱
-        <input value={email} onChange={(event) => onEmailChange(event.target.value)} placeholder="可选" />
-      </label>
-
-      {error && <p className="form-error">{error}</p>}
-      <button className="primary-action" type="button" onClick={onSubmit}>
-        <Sparkles size={18} />
-        直接进入世界
-      </button>
-    </motion.div>
+    <section className="phone-stage">
+      <AnimatePresence mode="wait">
+        {phase === 'draw' && (
+          <motion.div className="phone-scroll" key="draw" {...pageMotion}>
+            <p className="entry-date">EchoLog Draw</p>
+            <h1>{nameEdit || story.template.name}</h1>
+            <p>{story.template.profile}</p>
+            <div className="tag-row">
+              {(selectedTag ? [selectedTag, ...story.template.tags.filter((tag) => tag !== selectedTag).slice(0, 2)] : story.template.tags).map((tag) => (
+                <span key={tag}>{tag}</span>
+              ))}
+            </div>
+            <label>
+              改名
+              <input maxLength={8} value={nameEdit} onChange={(event) => onNameChange(event.target.value)} placeholder="8字以内" />
+            </label>
+            <div className="tag-picker" aria-label="换性格标签">
+              {story.template.tagOptions.map((tag) => (
+                <button className={selectedTag === tag ? 'active' : ''} key={tag} type="button" onClick={() => onTagChange(tag)}>
+                  {tag}
+                </button>
+              ))}
+            </div>
+            <label>
+              邮箱
+              <input value={email} onChange={(event) => onEmailChange(event.target.value)} placeholder="可选" />
+            </label>
+            {error && <p className="form-error">{error}</p>}
+            <button className="open-book inline" type="button" onClick={onSubmit}>
+              <span className="open-book-seal">入</span>
+              <span className="open-book-text">进入 EchoLog</span>
+            </button>
+          </motion.div>
+        )}
+        {phase === 'writing' && (
+          <motion.div className="phone-scroll waiting" key="writing" {...pageMotion}>
+            <Sparkles size={42} />
+            <h1>EchoLog 正在把你写进去...</h1>
+          </motion.div>
+        )}
+        {phase === 'result' && (
+          <motion.div className="phone-scroll result" key="result" {...pageMotion}>
+            <p className="entry-date">First Echo</p>
+            <h1>你已入页</h1>
+            <p>{featureAct?.narrative ?? '第一幕正在显影。'}</p>
+            <button className="nav-btn strong" type="button" onClick={onOpenBook}>打开卷册</button>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </section>
   );
 }
 
-function WritingPage() {
+function EndingCard({ character }: { character: Character | null }) {
   return (
-    <motion.div className="phone-page writing-page" key="writing" {...pageMotion}>
-      <motion.div animate={{ rotate: [0, -2, 2, 0] }} transition={{ repeat: Infinity, duration: 1.4, ease: 'easeInOut' }}>
-        <BookOpenText size={42} />
-      </motion.div>
-      <h1>世界正在把你写进去...</h1>
-    </motion.div>
-  );
-}
-
-function RevealPage({
-  act,
-  character,
-  onStay,
-  onWall,
-}: {
-  act: Act | null;
-  character: Character | null;
-  onStay: () => void;
-  onWall: () => void;
-}) {
-  return (
-    <motion.div className="phone-page reveal-page" key="reveal" {...pageMotion}>
-      <article className="first-act">
-        <p className="eyebrow">你撞上了 @煎饼侠·王 的命运</p>
-        <h1>{character?.name ?? '新角色'} 已入场</h1>
-        <p>{act?.narrative ?? '第一幕正在显影。'}</p>
+    <section className="ending-scene">
+      <article className="ending-card">
+        <span className="stage-seal">E</span>
+        <p className="entry-date">EchoLog Ending</p>
+        <h1>{character?.name ?? '煎饼侠·王'}</h1>
+        <p>你把篇章终章票塞进钟楼门缝。后来的人说,每当谜题跑偏,门缝里都会飘出一股刚出锅的葱香。</p>
+        <div className="qr-mark">EchoLog</div>
       </article>
-      <div className="action-pair">
-        <button className="secondary-action" type="button" onClick={onWall}>
-          <Landmark size={18} />
-          抬头看大屏
-        </button>
-        <button className="primary-action" type="button" onClick={onStay}>
-          <ChevronRight size={18} />
-          留在这
-        </button>
-      </div>
-    </motion.div>
-  );
-}
-
-function WorldPage({
-  personalEntries,
-  tab,
-  worldEntries,
-  onTabChange,
-}: {
-  personalEntries: StoryEntry[];
-  tab: StoryTab;
-  worldEntries: StoryEntry[];
-  onTabChange: (tab: StoryTab) => void;
-}) {
-  const entries = tab === 'world' ? worldEntries : personalEntries;
-  return (
-    <motion.div className="phone-page world-page" key="world" {...pageMotion}>
-      <div className="tabs" role="tablist">
-        <button className={tab === 'world' ? 'active' : ''} type="button" onClick={() => onTabChange('world')}>
-          世界
-        </button>
-        <button className={tab === 'mine' ? 'active' : ''} type="button" onClick={() => onTabChange('mine')}>
-          我的故事
-        </button>
-      </div>
-      <div className="mobile-feed">
-        {entries.map((entry) => (
-          <StoryLine entry={entry} key={`${tab}-${entry.id}`} />
-        ))}
-      </div>
-    </motion.div>
-  );
-}
-
-function LegendBanner({ compact = false, story }: { compact?: boolean; story: MockStoryState }) {
-  const toTwist = Math.max(0, story.world.nextTwistAt - (story.world.clueCount % story.world.nextTwistAt || story.world.nextTwistAt));
-  const progress = Math.min(100, (story.world.clueCount / story.world.nextTwistAt) * 100);
-  return (
-    <header className={`legend-banner ${compact ? 'compact' : ''}`}>
-      <div>
-        <p className="eyebrow">当前传说</p>
-        <h2>{story.world.legend}</h2>
-      </div>
-      <div className="clue-meter" aria-label={`线索进度 ${story.world.clueCount}/${story.world.nextTwistAt}`}>
-        <Puzzle size={18} />
-        <span>{story.world.clueCount}/{story.world.nextTwistAt}</span>
-        <i>
-          <b style={{ width: `${progress}%` }} />
-        </i>
-        <small>{toTwist === 0 ? '转折临界' : `差${toTwist}条转折`}</small>
-      </div>
-    </header>
-  );
-}
-
-function StoryLine({ entry, featured = false }: { entry: StoryEntry; featured?: boolean }) {
-  return (
-    <motion.article className={`story-line ${entry.type} ${featured ? 'featured' : ''}`} layout initial={{ opacity: 0, y: 18 }} animate={{ opacity: 1, y: 0 }}>
-      <strong>{entry.title}</strong>
-      <p>{entry.text}</p>
-      <small>{entry.chronicle}</small>
-    </motion.article>
-  );
-}
-
-function ChronicleRibbon({ acts }: { acts: Act[] }) {
-  const lines = [...acts.slice(-8), ...acts.slice(-8)];
-  return (
-    <section className="chronicle-ribbon" aria-label="EchoLog 事件流">
-      <div>
-        {lines.map((act, index) => (
-          <span key={`${act.id}-${index}`}>{act.chronicle}</span>
-        ))}
-      </div>
     </section>
   );
 }
 
-function CharacterWall({ highlightCharId, story }: { highlightCharId?: string; story: MockStoryState }) {
-  return (
-    <section className="character-wall" aria-label="角色卡墙">
-      {story.characters.map((character, index) => (
-        <motion.article
-          className={`${character.status === 'active' ? '' : 'ended'} ${character.charId === highlightCharId ? 'newcomer' : ''}`}
-          key={character.charId}
-          initial={{ opacity: 0, y: 22, scale: 0.92 }}
-          animate={{ opacity: 1, y: 0, scale: character.charId === highlightCharId ? 1.08 : 1 }}
-          transition={{ delay: index * 0.05, duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
-        >
-          <span>{character.name.slice(0, 1)}</span>
-          <strong>{character.name}</strong>
-          <small>{character.tags.slice(0, 2).join(' / ')}</small>
-        </motion.article>
-      ))}
-    </section>
-  );
+function buildFaces(story: MockStoryState): Face[] {
+  const characterName = (charId: string) => story.characters.find((character) => character.charId === charId)?.name ?? charId;
+  const faces: Face[] = [
+    {
+      type: 'plate',
+      title: brandTitle,
+      sub: brandSub,
+      epigraph: '开放世界不会结算。\n它只把每一次撞见,\n折成下一页回声。',
+    },
+    {
+      type: 'chapter',
+      opening: story.world.chapterOpening,
+    },
+    { type: 'template', character: story.template },
+  ];
+
+  story.acts.slice(-10).forEach((act, index) => {
+    faces.push({
+      type: 'entry',
+      act,
+      folio: index + 1,
+      names: act.involved.map(characterName).join('、') || 'EchoLog',
+    });
+  });
+  faces.push({ type: 'cast', characters: story.characters });
+  faces.push({
+    type: 'ending',
+    title: '未完',
+    text: '掩卷之后,请回到下一次回声里。',
+  });
+  if (faces.length % 2 !== 0) {
+    faces.push({ type: 'blank' });
+  }
+  return faces;
+}
+
+function timelineNodes(faces: Face[]): Array<{ label: string; faceIndex: number }> {
+  const nodes = [
+    { label: '封面', faceIndex: 0 },
+    { label: '本篇', faceIndex: 1 },
+    { label: '抽卡', faceIndex: 2 },
+  ];
+  const firstEntry = faces.findIndex((face) => face.type === 'entry');
+  const cast = faces.findIndex((face) => face.type === 'cast');
+  if (firstEntry >= 0) {
+    nodes.push({ label: '事件流', faceIndex: firstEntry });
+  }
+  if (cast >= 0) {
+    nodes.push({ label: '角色', faceIndex: cast });
+  }
+  return nodes;
+}
+
+function activeTimelineIndex(faces: Face[], currentFace: number): number {
+  let active = 0;
+  timelineNodes(faces).forEach((node, index) => {
+    if (node.faceIndex <= currentFace) {
+      active = index;
+    }
+  });
+  return active;
+}
+
+function setupDust(canvas: HTMLCanvasElement | null): void {
+  if (!canvas || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    return;
+  }
+  const context = canvas.getContext('2d');
+  if (!context) {
+    return;
+  }
+  let particles: Array<{ x: number; y: number; r: number; vx: number; vy: number; a: number; tw: number }> = [];
+  let width = 0;
+  let height = 0;
+  const resize = () => {
+    width = canvas.width = window.innerWidth * window.devicePixelRatio;
+    height = canvas.height = window.innerHeight * window.devicePixelRatio;
+    const count = Math.min(90, Math.floor((window.innerWidth * window.innerHeight) / 16000));
+    particles = Array.from({ length: count }, () => ({
+      x: Math.random() * width,
+      y: Math.random() * height,
+      r: (Math.random() * 1.6 + 0.4) * window.devicePixelRatio,
+      vx: (Math.random() - 0.5) * 0.12 * window.devicePixelRatio,
+      vy: (-Math.random() * 0.18 - 0.03) * window.devicePixelRatio,
+      a: Math.random() * 0.5 + 0.1,
+      tw: Math.random() * Math.PI * 2,
+    }));
+  };
+  const tick = () => {
+    context.clearRect(0, 0, width, height);
+    for (const particle of particles) {
+      particle.x += particle.vx;
+      particle.y += particle.vy;
+      particle.tw += 0.015;
+      if (particle.y < -10 || particle.x < -10 || particle.x > width + 10) {
+        particle.x = Math.random() * width;
+        particle.y = height + 10;
+      }
+      const alpha = particle.a * (0.6 + 0.4 * Math.sin(particle.tw));
+      context.beginPath();
+      context.arc(particle.x, particle.y, particle.r, 0, Math.PI * 2);
+      context.fillStyle = `rgba(214, 190, 140, ${alpha.toFixed(3)})`;
+      context.fill();
+    }
+    window.requestAnimationFrame(tick);
+  };
+  resize();
+  window.addEventListener('resize', resize);
+  tick();
+}
+
+function sealFor(type: Act['type']): string {
+  return {
+    opening: '启',
+    act: '记',
+    beat: '节',
+    ending: '终',
+  }[type];
+}
+
+function labelForActType(type: Act['type']): string {
+  return {
+    opening: '本篇开头',
+    act: '撞见幕',
+    beat: '节拍幕',
+    ending: '本篇完',
+  }[type];
 }
 
 function cloneStory(story: MockStoryState): MockStoryState {
@@ -442,10 +667,7 @@ function cloneStory(story: MockStoryState): MockStoryState {
       tagOptions: [...story.template.tagOptions],
     },
     acts: story.acts.map((act) => ({ ...act, involved: [...act.involved] })),
-    characters: story.characters.map((character) => ({
-      ...character,
-      tags: [...character.tags],
-    })),
+    characters: story.characters.map((character) => ({ ...character, tags: [...character.tags] })),
   };
 }
 
@@ -455,12 +677,3 @@ const pageMotion = {
   exit: { opacity: 0, y: -14 },
   transition: { duration: 0.42, ease: [0.16, 1, 0.3, 1] },
 } as const;
-
-const fadeMotion = {
-  initial: { opacity: 0 },
-  animate: { opacity: 1 },
-  exit: { opacity: 0 },
-  transition: { duration: 0.28 },
-} as const;
-
-const springy = { duration: 0.7, ease: [0.16, 1, 0.3, 1] } as const;
