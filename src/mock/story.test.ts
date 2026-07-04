@@ -1,73 +1,88 @@
 import { describe, expect, it } from 'vitest';
-import { createMockWorld, submitMockAct, tickMockWorld } from './story';
+import { createMockWorld, joinMockWorld, tickMockWorld } from './story';
 
-describe('mock story engine', () => {
-  it('advances an accepted action into a new act and chronicle line', () => {
+describe('mock story engine v2', () => {
+  it('starts from the open-world legend contract without v1 round state', () => {
     const world = createMockWorld();
 
-    const result = submitMockAct(world, {
-      charId: 'c_01',
-      kind: 'action',
-      text: '我把旧水泵重新接上铜线。',
-      scope: 'loc_ruins',
+    expect(world.world).toEqual({
+      legend: expect.any(String),
+      clueCount: 5,
+      nextTwistAt: 8,
+      nextRevealAt: 20,
+      actSeq: 137,
     });
-
-    expect(result.accepted).toBe(true);
-    expect(world.world.round).toBe(38);
-    expect(world.acts.at(-1)?.chronicle).toContain('第三十八轮');
-    expect(world.acts.at(-1)?.involved).toEqual(['c_01']);
+    expect('locations' in world).toBe(false);
+    expect('hopeHint' in world.world).toBe(false);
+    expect(world.template.tags).toHaveLength(3);
+    expect(world.template.tagOptions.length).toBeGreaterThanOrEqual(5);
   });
 
-  it('pools the second oracle in the same cycle, round, and scope', () => {
+  it('joins from a template card, applies name and tag edits, and creates a first act', () => {
     const world = createMockWorld();
 
-    const first = submitMockAct(world, {
-      charId: 'c_02',
-      kind: 'oracle',
-      text: '让孩子们唱歌。',
-      scope: 'loc_shelter',
-    });
-    world.world.round = 37;
-    const second = submitMockAct(world, {
-      charId: 'c_03',
-      kind: 'oracle',
-      text: '让灯火向地下延伸。',
-      scope: 'loc_shelter',
+    const result = joinMockWorld(world, {
+      templateId: world.template.templateId,
+      edits: { name: '阿桥', tagSwap: '嘴硬' },
+      email: 'hero@example.com',
     });
 
-    if (!first.accepted || !second.accepted) {
-      throw new Error('Expected both oracle submissions to be accepted');
+    if (!result.accepted) {
+      throw new Error('Expected join to be accepted');
     }
-    expect(first.accepted).toBe(true);
-    expect(first.oracleStatus).toBe('applied');
-    expect(second.accepted).toBe(true);
-    expect(second.oracleStatus).toBe('pooled');
-    expect(world.oraclePool).toHaveLength(1);
+
+    expect(result).toMatchObject({
+      name: '阿桥',
+      tags: expect.arrayContaining(['嘴硬']),
+      firstActId: 140,
+    });
+    expect(world.world.clueCount).toBe(6);
+    expect(world.world.actSeq).toBe(138);
+    expect(world.acts.at(-1)).toMatchObject({
+      id: result.firstActId,
+      type: 'act',
+      involved: [result.charId],
+    });
+    expect(world.acts.at(-1)).not.toHaveProperty('location');
   });
 
-  it('creates node events at fixed rounds without being cancelled by acts', () => {
-    const world = createMockWorld({ round: 19 });
+  it('rejects long or sensitive edited names without consuming the template', () => {
+    const world = createMockWorld();
 
-    submitMockAct(world, {
-      charId: 'c_01',
-      kind: 'narration',
-      text: '所有人试图阻止异象发生。',
-      scope: 'global',
+    const longName = joinMockWorld(world, {
+      templateId: world.template.templateId,
+      edits: { name: '名字真的超过八个字' },
+    });
+    const sensitiveName = joinMockWorld(world, {
+      templateId: world.template.templateId,
+      edits: { name: '暴力王' },
     });
 
-    expect(world.world.round).toBe(20);
-    expect(world.acts.at(-1)?.type).toBe('node');
-    expect(world.acts.at(-1)?.chronicle).toContain('天幕初裂');
+    expect(longName).toEqual({
+      accepted: false,
+      error: { code: 'REJECTED', message: '这个名字被世界吞掉了,换一个吧' },
+    });
+    expect(sensitiveName).toEqual({
+      accepted: false,
+      error: { code: 'REJECTED', message: '这个名字被世界吞掉了,换一个吧' },
+    });
+    expect(world.characters.some((character) => character.name === '暴力王')).toBe(false);
   });
 
-  it('rolls over into the next cycle after settlement', () => {
-    const world = createMockWorld({ round: 59, hopeHint: 'high' });
+  it('creates twist and reveal beats from clue progression', () => {
+    const world = createMockWorld({ clueCount: 7, actSeq: 200 });
 
-    tickMockWorld(world);
+    tickMockWorld(world, '糖葫芦摊的风铃突然倒着响。');
 
-    expect(world.world.round).toBe(0);
-    expect(world.world.cycle).toBe(3);
-    expect(world.world.status).toBe('running');
-    expect(world.acts.some((act) => act.type === 'settlement')).toBe(true);
+    expect(world.world.clueCount).toBe(8);
+    expect(world.world.actSeq).toBe(202);
+    expect(world.acts.at(-1)?.type).toBe('twist');
+    expect(world.world.legend).toContain('后来大家才发现');
+
+    const revealWorld = createMockWorld({ clueCount: 19, actSeq: 300 });
+    tickMockWorld(revealWorld, '所有纸灯同时指向井口。');
+
+    expect(revealWorld.world.clueCount).toBe(0);
+    expect(revealWorld.acts.at(-1)?.type).toBe('reveal');
   });
 });

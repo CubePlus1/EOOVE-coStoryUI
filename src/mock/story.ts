@@ -1,32 +1,24 @@
-export type HopeHint = 'low' | 'mid' | 'high';
-export type WorldStatus = 'running' | 'settling';
-export type ActKind = 'action' | 'narration' | 'oracle';
-export type ActType = 'act' | 'node' | 'settlement';
-export type LocationId = 'loc_shelter' | 'loc_ruins' | 'loc_observatory';
-export type ActScope = 'global' | LocationId;
+export type ActType = 'act' | 'twist' | 'reveal' | 'beat';
 
 export interface WorldState {
-  cycle: number;
-  round: number;
-  maxRound: number;
-  hopeHint: HopeHint;
-  status: WorldStatus;
+  legend: string;
+  clueCount: number;
+  nextTwistAt: number;
+  nextRevealAt: number;
+  actSeq: number;
 }
 
-export interface LocationState {
-  id: LocationId;
+export interface TemplateCard {
+  templateId: string;
   name: string;
-  directive: {
-    situation: string;
-    hint: string;
-  };
+  profile: string;
+  tags: string[];
+  tagOptions: string[];
 }
 
 export interface Act {
   id: number;
-  cycle: number;
-  round: number;
-  location: LocationId;
+  seq: number;
   type: ActType;
   narrative: string;
   chronicle: string;
@@ -37,388 +29,290 @@ export interface Act {
 export interface Character {
   charId: string;
   name: string;
+  profile: string;
+  tags: string[];
   type: 'human' | 'ai';
   status: 'active' | 'leaving' | 'ended';
-  location: LocationId;
-}
-
-export interface OraclePoolItem {
-  cycle: number;
-  round: number;
-  scope: ActScope;
-  text: string;
-  charId: string;
+  lastSeenAct: number;
 }
 
 export interface MockStoryState {
   world: WorldState;
-  locations: LocationState[];
+  template: TemplateCard;
   acts: Act[];
   characters: Character[];
-  oraclePool: OraclePoolItem[];
-  appliedOracles: Set<string>;
   nextActId: number;
+  nextCharacterId: number;
+  legendIndex: number;
 }
 
-export interface SubmitActInput {
-  charId: string;
-  text: string;
-  kind: ActKind;
-  scope: ActScope;
+export interface JoinInput {
+  templateId: string;
+  edits?: {
+    name?: string;
+    tagSwap?: string;
+  };
+  email?: string;
 }
 
-export type SubmitActResult =
-  | { accepted: true; round: number; oracleStatus?: 'applied' | 'pooled' }
-  | { accepted: false; reason: string };
+export type JoinResult =
+  | {
+      accepted: true;
+      charId: string;
+      name: string;
+      profile: string;
+      tags: string[];
+      firstActId: number;
+    }
+  | {
+      accepted: false;
+      error: {
+        code: 'REJECTED';
+        message: string;
+      };
+    };
 
-export function createMockWorld(): MockStoryState;
-export function createMockWorld(override: Partial<WorldState>): MockStoryState;
+const TWIST_AT = 8;
+const REVEAL_AT = 20;
+const rejectedName = '这个名字被世界吞掉了,换一个吧';
+const sensitiveWords = ['暴力', '杀', '死', '血', '仇'];
+
+const legends = [
+  {
+    text: '昨夜,镇上所有的钟停在了同一秒。',
+    twist: '后来大家才发现,停住的不是钟,而是每个人藏起来的一句实话。',
+    reveal: '真相揭开:钟匠把全镇的秘密拧进发条,只为让迟到的道歉赶上今天。',
+  },
+  {
+    text: '井底每天早晨都会准时寄出一封空白信。',
+    twist: '后来大家才发现,空白信遇到撒谎的人就会长出字。',
+    reveal: '真相揭开:井底住着一台旧打印机,它只会打印被大家假装忘记的愿望。',
+  },
+  {
+    text: '集市上所有糖葫芦都指向北方。',
+    twist: '后来大家才发现,北方不是方向,是一位从没付钱的客人。',
+    reveal: '真相揭开:糖衣里封着失物招领处的罗盘,它想把每个人带回丢东西的那天。',
+  },
+];
+
 export function createMockWorld(override: Partial<WorldState> = {}): MockStoryState {
   const world: WorldState = {
-    cycle: 2,
-    round: 37,
-    maxRound: 60,
-    hopeHint: 'low',
-    status: 'running',
+    legend: legends[0].text,
+    clueCount: 5,
+    nextTwistAt: TWIST_AT,
+    nextRevealAt: REVEAL_AT,
+    actSeq: 137,
     ...override,
   };
 
-  const acts: Act[] = [
-    {
-      id: 100,
-      cycle: world.cycle,
-      round: Math.max(1, world.round - 2),
-      location: 'loc_observatory',
-      type: 'act',
-      narrative:
-        '星图修士把不存在的星座摹在黑绢上, 每一颗星都像上一轮回留下的针孔。天象仪没有回答, 只把铜针转向地下。',
-      chronicle: `${roundTitle(Math.max(1, world.round - 2))}, 观测站录得逆星。`,
-      involved: ['c_04'],
-      importance: 4,
-    },
-    {
-      id: 101,
-      cycle: world.cycle,
-      round: Math.max(1, world.round - 1),
-      location: 'loc_ruins',
-      type: 'act',
-      narrative:
-        '林拾荒者撬开了那扇锈门, 敲击声戛然而止。门后是一间完好的水泵房, 墙上用旧世界的文字写着: 泵还活着, 人还没死绝。',
-      chronicle: `${roundTitle(Math.max(1, world.round - 1))}, 废墟深处, 拾荒者寻得活泵。`,
-      involved: ['c_01'],
-      importance: 4,
-    },
-    {
-      id: 102,
-      cycle: world.cycle,
-      round: world.round,
-      location: 'loc_shelter',
-      type: 'act',
-      narrative:
-        '神谕降下: 让孩子们唱歌。歌声在幻觉蔓延的走廊里响起, 恐慌像退潮一样安静下去。',
-      chronicle: `${roundTitle(world.round)}, 歌声抚平避难所。`,
-      involved: ['c_02', 'c_03'],
-      importance: 3,
-    },
-  ];
-
   return {
     world,
-    locations: [
+    template: {
+      templateId: 'tpl_tea_umbrella',
+      name: '纸伞阿茶',
+      profile: '总说自己只是路过,但每次路过都会顺手拆掉一个谜团。',
+      tags: ['嘴快', '护短', '怕冷'],
+      tagOptions: ['嘴快', '护短', '怕冷', '嘴硬', '会装', '爱捡破烂'],
+    },
+    acts: [
       {
-        id: 'loc_shelter',
-        name: '避难所',
-        directive: {
-          situation: '地下水源正在枯竭, 居民出现幻觉',
-          hint: '找到复苏水源的方法, 或安抚恐慌的居民',
-        },
+        id: 135,
+        seq: 135,
+        type: 'act',
+        narrative: '煎饼侠·王在钟楼下发现一只倒走的麻雀,它每退一步,地砖就吐出一枚昨天的瓜子壳。',
+        chronicle: '钟楼下出现倒走麻雀。',
+        involved: ['c_01'],
+        importance: 4,
       },
       {
-        id: 'loc_ruins',
-        name: '废墟',
-        directive: {
-          situation: '废墟深处传出规律的敲击声',
-          hint: '查明声源, 它可能是希望也可能是灾祸',
-        },
+        id: 136,
+        seq: 136,
+        type: 'beat',
+        narrative: '小满把停摆的怀表泡进豆浆,表针竟然开始指向每个正在憋笑的人。',
+        chronicle: '豆浆让怀表重新发声。',
+        involved: ['c_02', 'c_03'],
+        importance: 3,
       },
       {
-        id: 'loc_observatory',
-        name: '观测站',
-        directive: {
-          situation: '天象仪指向了不存在的星座',
-          hint: '破译星图, 异象的答案藏在其中',
-        },
+        id: 137,
+        seq: 137,
+        type: 'act',
+        narrative: '星图修士宣布所有钟声都押错了韵,于是全镇钟楼被迫临时参加诗歌朗诵。',
+        chronicle: '钟楼被卷入诗歌朗诵。',
+        involved: ['c_04'],
+        importance: 4,
       },
     ],
-    acts,
     characters: [
       {
         charId: 'c_01',
-        name: '林拾荒者',
+        name: '煎饼侠·王',
+        profile: '把摊饼铲当祖传法器,坚称所有谜题都能加葱解决。',
+        tags: ['莽', '馋', '讲义气'],
         type: 'human',
         status: 'active',
-        location: 'loc_ruins',
+        lastSeenAct: 135,
       },
       {
         charId: 'c_02',
-        name: '守夜人梅',
+        name: '小满',
+        profile: '全镇最年轻的钟表修理工,但只修不准的表。',
+        tags: ['轴', '手巧', '嘴硬'],
         type: 'ai',
         status: 'active',
-        location: 'loc_shelter',
+        lastSeenAct: 136,
       },
       {
         charId: 'c_03',
-        name: '小满',
+        name: '梅老板',
+        profile: '豆浆摊老板,能从泡沫形状判断今天谁会迟到。',
+        tags: ['稳', '八卦', '会装'],
         type: 'human',
         status: 'active',
-        location: 'loc_shelter',
+        lastSeenAct: 136,
       },
       {
         charId: 'c_04',
         name: '星图修士',
+        profile: '把星图画在账本背面,欠账从不还,预言倒是很准。',
+        tags: ['神秘', '欠账', '认真'],
         type: 'ai',
         status: 'active',
-        location: 'loc_observatory',
+        lastSeenAct: 137,
       },
     ],
-    oraclePool: [],
-    appliedOracles: new Set<string>(),
-    nextActId: 103,
+    nextActId: 140,
+    nextCharacterId: 5,
+    legendIndex: 0,
   };
 }
 
-export function submitMockAct(world: MockStoryState, input: SubmitActInput): SubmitActResult {
-  if (world.world.status !== 'running') {
-    return { accepted: false, reason: '世界正在被审判, 请等下一次钟声。' };
+export function joinMockWorld(world: MockStoryState, input: JoinInput): JoinResult {
+  if (input.templateId !== world.template.templateId) {
+    return { accepted: false, error: { code: 'REJECTED', message: rejectedName } };
   }
 
-  const character = world.characters.find((item) => item.charId === input.charId);
-  if (!character || character.status !== 'active') {
-    return { accepted: false, reason: '史官找不到这个名字。' };
+  const editedName = input.edits?.name?.trim();
+  if (editedName && !isValidName(editedName)) {
+    return { accepted: false, error: { code: 'REJECTED', message: rejectedName } };
   }
 
-  const text = input.text.trim();
-  if (text.length < 2) {
-    return { accepted: false, reason: '命运没有听清, 请留下更完整的一句话。' };
-  }
-
-  const scope = input.kind === 'oracle' ? input.scope : character.location;
-  let oracleStatus: 'applied' | 'pooled' | undefined;
-  if (input.kind === 'oracle') {
-    const oracleKey = `${world.world.cycle}:${world.world.round}:${scope}`;
-    if (world.appliedOracles.has(oracleKey)) {
-      oracleStatus = 'pooled';
-      world.oraclePool.push({
-        cycle: world.world.cycle,
-        round: world.world.round,
-        scope,
-        text,
-        charId: input.charId,
-      });
-    } else {
-      oracleStatus = 'applied';
-      world.appliedOracles.add(oracleKey);
-    }
-  }
-
-  world.world.round += 1;
-  const location = scope === 'global' ? character.location : scope;
-  const act: Act = {
-    id: world.nextActId,
-    cycle: world.world.cycle,
-    round: world.world.round,
-    location,
-    type: 'act',
-    narrative: weaveNarrative(character.name, input.kind, text, location),
-    chronicle: `${roundTitle(world.world.round)}, ${locationLabel(location)}, ${chronicleVerb(input.kind, character.name)}。`,
-    involved: [character.charId],
-    importance: input.kind === 'oracle' ? 5 : 3,
+  const charId = `c_${String(world.nextCharacterId).padStart(2, '0')}`;
+  world.nextCharacterId += 1;
+  const tags = applyTagSwap(world.template.tags, world.template.tagOptions, input.edits?.tagSwap);
+  const character: Character = {
+    charId,
+    name: editedName || world.template.name,
+    profile: world.template.profile,
+    tags,
+    type: 'human',
+    status: 'active',
+    lastSeenAct: world.world.actSeq,
   };
-
-  world.nextActId += 1;
-  if (oracleStatus !== 'pooled') {
-    world.acts.push(act);
-  }
-  applyHopeDrift(world, input.kind, text);
-  maybeAppendNodeEvent(world);
-  maybeSettleWorld(world);
+  world.characters.push(character);
+  const act = appendAct(world, {
+    type: 'act',
+    narrative: `${character.name}一脚踩进${world.world.legend}的传闻里,刚抬头就撞上了@煎饼侠·王的命运。两人决定先把停住的钟当成煎饼模具研究一下。`,
+    chronicle: `${character.name}入场,钟声多出一枚脚印。`,
+    involved: [charId],
+    importance: 4,
+  });
+  character.lastSeenAct = act.seq;
+  advanceClue(world, [charId]);
 
   return {
     accepted: true,
-    round: world.world.round,
-    ...(oracleStatus ? { oracleStatus } : {}),
+    charId,
+    name: character.name,
+    profile: character.profile,
+    tags,
+    firstActId: act.id,
   };
 }
 
-export function tickMockWorld(world: MockStoryState): void {
-  if (world.world.status !== 'running') {
-    return;
-  }
-
-  world.world.round += 1;
-  const location = world.locations[(world.world.round + world.world.cycle) % world.locations.length];
-  const character = world.characters.find((item) => item.location === location.id && item.status === 'active');
-  const act: Act = {
-    id: world.nextActId,
-    cycle: world.world.cycle,
-    round: world.world.round,
-    location: location.id,
-    type: 'act',
-    narrative: `${character?.name ?? location.name}在废墟钟声里留下新的证词, 旧纸页边缘浮出一道细金。`,
-    chronicle: `${roundTitle(world.world.round)}, ${location.name}添入一页旁注。`,
-    involved: character ? [character.charId] : [],
-    importance: 2,
-  };
-
-  world.nextActId += 1;
-  world.acts.push(act);
-  maybeAppendNodeEvent(world);
-  maybeSettleWorld(world);
-}
-
-function maybeAppendNodeEvent(world: MockStoryState): void {
-  const node = nodeEvents[world.world.round];
-  if (!node) {
-    return;
-  }
-
-  world.locations = world.locations.map((location) => ({
-    ...location,
-    directive: {
-      situation: node.situation,
-      hint: `${location.name}必须立刻执行节点令: ${node.hint}`,
-    },
-  }));
-
-  world.acts.push({
-    id: world.nextActId,
-    cycle: world.world.cycle,
-    round: world.world.round,
-    location: 'loc_observatory',
-    type: 'node',
-    narrative: node.narrative,
-    chronicle: `${roundTitle(world.world.round)}, ${node.chronicle}`,
-    involved: [],
-    importance: 9,
+export function tickMockWorld(world: MockStoryState, hint = '风把一张没有署名的收据吹到钟楼门口。'): void {
+  const involved = pickColdCharacters(world, 3).map((character) => character.charId);
+  appendAct(world, {
+    type: 'beat',
+    narrative: `${involved.map((id) => characterName(world, id)).join('、')}撞见了新线索: ${hint} 他们围着“${world.world.legend}”争了半天,最后一致认为先找个会修锅的人。`,
+    chronicle: `节拍幕: ${hint}`,
+    involved,
+    importance: 3,
   });
-  world.nextActId += 1;
+  advanceClue(world, involved);
 }
 
-function maybeSettleWorld(world: MockStoryState): void {
-  if (world.world.round < world.world.maxRound) {
+function appendAct(
+  world: MockStoryState,
+  act: Omit<Act, 'id' | 'seq'>,
+): Act {
+  world.world.actSeq += 1;
+  const created: Act = {
+    id: world.nextActId,
+    seq: world.world.actSeq,
+    ...act,
+  };
+  world.nextActId += 1;
+  world.acts.push(created);
+  for (const charId of created.involved) {
+    const character = world.characters.find((item) => item.charId === charId);
+    if (character) {
+      character.lastSeenAct = created.seq;
+    }
+  }
+  return created;
+}
+
+function advanceClue(world: MockStoryState, involved: string[]): void {
+  world.world.clueCount += 1;
+  const legend = legends[world.legendIndex % legends.length];
+  if (world.world.clueCount === REVEAL_AT) {
+    appendAct(world, {
+      type: 'reveal',
+      narrative: legend.reveal,
+      chronicle: '真相公告贴满钟楼。',
+      involved,
+      importance: 5,
+    });
+    world.legendIndex = (world.legendIndex + 1) % legends.length;
+    world.world.legend = legends[world.legendIndex].text;
+    world.world.clueCount = 0;
     return;
   }
 
-  world.world.status = 'settling';
-  const saved = world.world.hopeHint === 'high';
-  world.acts.push({
-    id: world.nextActId,
-    cycle: world.world.cycle,
-    round: world.world.maxRound,
-    location: 'loc_observatory',
-    type: 'settlement',
-    narrative: saved
-      ? '终章落笔时, 星图没有熄灭。幸存者把彼此的名字刻进铜页, 等待下一次轮回醒来。'
-      : '终章落笔时, 城市像灰烬一样合拢。最后的火种被封入黑匣, 留给下一次轮回审读。',
-    chronicle: saved ? '第六十轮, 众名得存, 新纪元启封。' : '第六十轮, 旧世归尘, 火种入匣。',
-    involved: world.characters.filter((character) => character.status === 'active').map((character) => character.charId),
-    importance: 10,
-  });
-  world.nextActId += 1;
-  world.characters = world.characters.map((character) =>
-    character.type === 'human' ? { ...character, status: 'ended' } : character,
-  );
-  world.world = {
-    ...world.world,
-    cycle: world.world.cycle + 1,
-    round: 0,
-    hopeHint: 'mid',
-    status: 'running',
-  };
-  world.appliedOracles.clear();
-}
-
-function applyHopeDrift(world: MockStoryState, kind: ActKind, text: string): void {
-  const goodWords = ['救', '复苏', '唱歌', '修', '希望', '安抚', '水'];
-  const badWords = ['烧', '杀', '毁', '阻止', '沉默', '裂'];
-  const score =
-    goodWords.filter((word) => text.includes(word)).length -
-    badWords.filter((word) => text.includes(word)).length +
-    (kind === 'oracle' ? 1 : 0);
-
-  if (score > 0) {
-    world.world.hopeHint = world.world.hopeHint === 'low' ? 'mid' : 'high';
-  }
-  if (score < 0) {
-    world.world.hopeHint = world.world.hopeHint === 'high' ? 'mid' : 'low';
+  if (world.world.clueCount % TWIST_AT === 0) {
+    world.world.legend = legend.twist;
+    appendAct(world, {
+      type: 'twist',
+      narrative: `${legend.twist} ${involved.map((id) => characterName(world, id)).join('、')}同时假装早就知道。`,
+      chronicle: '传说转折,谜题换了个姿势。',
+      involved,
+      importance: 5,
+    });
   }
 }
 
-function weaveNarrative(name: string, kind: ActKind, text: string, location: LocationId): string {
-  if (kind === 'oracle') {
-    return `神谕从${locationLabel(location)}上空垂落: ${text} 史官把这句话压入铜印, 等待世界应验。`;
-  }
-  if (kind === 'narration') {
-    return `旁白写下: ${text} ${name}的影子被烛火拉长, 像旧纪年册里刚醒来的墨迹。`;
-  }
-  return `${name}在${locationLabel(location)}行动: ${text} 纸页轻震, 新的轮数被烙进岁月史书。`;
+function pickColdCharacters(world: MockStoryState, count: number): Character[] {
+  return [...world.characters]
+    .filter((character) => character.status === 'active')
+    .sort((left, right) => left.lastSeenAct - right.lastSeenAct)
+    .slice(0, count);
 }
 
-function chronicleVerb(kind: ActKind, name: string): string {
-  if (kind === 'oracle') {
-    return `${name}请下神谕`;
-  }
-  if (kind === 'narration') {
-    return `${name}旁注命运`;
-  }
-  return `${name}改写一页`;
+function characterName(world: MockStoryState, charId: string): string {
+  return world.characters.find((character) => character.charId === charId)?.name ?? charId;
 }
 
-function locationLabel(location: LocationId): string {
-  return {
-    loc_shelter: '避难所',
-    loc_ruins: '废墟',
-    loc_observatory: '观测站',
-  }[location];
-}
-
-function roundTitle(round: number): string {
-  return `第${toChineseNumeral(round)}轮`;
-}
-
-function toChineseNumeral(value: number): string {
-  const digits = ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九'];
-  if (value <= 10) {
-    return value === 10 ? '十' : digits[value];
+function applyTagSwap(tags: string[], options: string[], tagSwap?: string): string[] {
+  if (!tagSwap || !options.includes(tagSwap) || tags.includes(tagSwap)) {
+    return [...tags];
   }
-  if (value < 20) {
-    return `十${digits[value % 10]}`;
-  }
-  const tens = Math.floor(value / 10);
-  const ones = value % 10;
-  return `${digits[tens]}十${ones === 0 ? '' : digits[ones]}`;
+  return [tagSwap, ...tags.slice(1)];
 }
 
-const nodeEvents: Partial<Record<number, Pick<LocationState['directive'], 'situation' | 'hint'> & {
-  narrative: string;
-  chronicle: string;
-}>> = {
-  20: {
-    situation: '天幕初裂, 远处的白昼像纸灰一样倒卷',
-    hint: '记录第一道异象, 不要让见证者独自沉默',
-    narrative: '第二十轮, 天空被无形的笔锋划开。每个地点都看见同一道裂光, 没有人能够把它擦去。',
-    chronicle: '天幕初裂, 三地同见白痕。',
-  },
-  40: {
-    situation: '旧文明遗物同时鸣响, 地下传来审判般的低频',
-    hint: '决定保留什么, 放弃什么',
-    narrative: '第四十轮, 旧文明向幸存者讨还债务。铁塔俯身, 水渠反流, 星盘停止。',
-    chronicle: '文明反噬, 铜钟自鸣。',
-  },
-  60: {
-    situation: '毁灭临门, 所有名字等待终章裁定',
-    hint: '写下最后一件值得被下一世记住的事',
-    narrative: '第六十轮, 世界把最后一页摊开。光与灰同时抵达, 所有行动都被叫到史官面前。',
-    chronicle: '终章启封, 万名受审。',
-  },
-};
+function isValidName(name: string): boolean {
+  if (name.length > 8) {
+    return false;
+  }
+  return !sensitiveWords.some((word) => name.includes(word));
+}
