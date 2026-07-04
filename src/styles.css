@@ -12,6 +12,12 @@
   --gold: #c9a227;
   --night: #14100c;
   --night-2: #1e1812;
+  --screen-bg: oklch(96% 0.026 87);
+  --screen-bg-warm: oklch(91% 0.055 78);
+  --screen-bg-cool: oklch(94% 0.038 168);
+  --screen-ink: oklch(28% 0.045 82);
+  --screen-muted: oklch(46% 0.052 92);
+  --screen-line: oklch(72% 0.061 91 / 0.48);
   --serif: 'Noto Serif SC', 'Songti SC', 'STSong', 'SimSun', serif;
   --sans: 'Outfit', 'Noto Sans SC', sans-serif;
 }
@@ -30,12 +36,12 @@ body,
 body {
   margin: 0;
   overflow: hidden;
-  color: var(--paper);
+  color: var(--screen-ink);
   font-family: var(--serif);
   background:
-    radial-gradient(1200px 800px at 70% 20%, #2a2118 0%, transparent 60%),
-    radial-gradient(900px 700px at 20% 85%, #241c13 0%, transparent 55%),
-    var(--night);
+    radial-gradient(1200px 800px at 70% 20%, oklch(89% 0.064 166 / 0.38), transparent 60%),
+    radial-gradient(900px 700px at 20% 85%, oklch(88% 0.075 86 / 0.46), transparent 58%),
+    linear-gradient(180deg, var(--screen-bg) 0%, var(--screen-bg-cool) 54%, var(--screen-bg-warm) 100%);
   -webkit-font-smoothing: antialiased;
 }
 
@@ -78,9 +84,10 @@ input:focus-visible {
   display: flex;
   gap: 6px;
   padding: 6px;
-  border: 1px solid rgba(243, 233, 210, 0.16);
+  border: 1px solid var(--screen-line);
   border-radius: 999px;
-  background: rgba(20, 16, 12, 0.52);
+  background: oklch(98% 0.018 88 / 0.76);
+  box-shadow: 0 18px 44px oklch(52% 0.08 82 / 0.14);
   backdrop-filter: blur(16px);
 }
 
@@ -194,6 +201,10 @@ input:focus-visible {
   display: flex;
   height: 100dvh;
   flex-direction: column;
+  background:
+    radial-gradient(720px 460px at 14% 20%, oklch(88% 0.075 86 / 0.35), transparent 62%),
+    radial-gradient(640px 420px at 86% 12%, oklch(89% 0.064 166 / 0.34), transparent 64%);
+  color: var(--screen-ink);
 }
 
 .stage-head {
@@ -227,7 +238,7 @@ input:focus-visible {
 
 .stage-brand h2 {
   margin: 0;
-  color: var(--paper);
+  color: var(--screen-ink);
   font-family: var(--sans);
   font-size: 1.35rem;
   letter-spacing: 0.06em;
@@ -237,7 +248,7 @@ input:focus-visible {
   max-width: min(58vw, 720px);
   margin: 0.15rem 0 0;
   overflow: hidden;
-  color: var(--ink-faint);
+  color: var(--screen-muted);
   font-size: 0.78rem;
   letter-spacing: 0.08em;
   text-overflow: ellipsis;
@@ -248,7 +259,7 @@ input:focus-visible {
   display: flex;
   align-items: center;
   gap: 0.8rem;
-  color: var(--ink-faint);
+  color: var(--screen-muted);
   font-family: var(--sans);
   font-size: 0.85rem;
   font-variant-numeric: tabular-nums;
@@ -293,8 +304,8 @@ input:focus-visible {
   left: 50%;
   width: 26px;
   border-radius: 6px;
-  background: linear-gradient(90deg, #3a2c1c, #57422a 50%, #3a2c1c);
-  box-shadow: 0 30px 60px rgba(0, 0, 0, 0.6);
+  background: linear-gradient(90deg, oklch(45% 0.064 73), oklch(70% 0.095 80) 50%, oklch(45% 0.064 73));
+  box-shadow: 0 30px 60px oklch(43% 0.068 72 / 0.28);
   transform: translateX(-50%) translateZ(-24px);
 }
 
@@ -305,7 +316,7 @@ input:focus-visible {
   bottom: 1.5%;
   width: 48.5%;
   background: repeating-linear-gradient(0deg, var(--paper-deep) 0 2px, #d9c9a3 2px 3px);
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+  box-shadow: 0 24px 60px oklch(46% 0.07 80 / 0.24);
   transform: translateZ(-14px);
 }
 
@@ -556,11 +567,12 @@ input:focus-visible {
   align-items: center;
   justify-content: center;
   gap: 0.4rem;
-  border: 1px solid rgba(243, 233, 210, 0.22);
+  border: 1px solid var(--screen-line);
   border-radius: 999px;
   padding: 0.55rem 1.3rem;
-  color: var(--paper);
-  background: rgba(243, 233, 210, 0.06);
+  color: oklch(29% 0.06 168);
+  background: oklch(98% 0.018 88 / 0.68);
+  box-shadow: 0 14px 36px oklch(52% 0.08 82 / 0.11);
   font-family: var(--serif);
   font-size: 0.9rem;
   letter-spacing: 0.12em;
@@ -570,9 +582,9 @@ input:focus-visible {
 
 .nav-btn:hover:not(:disabled),
 .nav-btn.strong {
-  border-color: var(--gold);
-  color: #f0dfae;
-  background: rgba(201, 162, 39, 0.16);
+  border-color: oklch(66% 0.095 80);
+  color: oklch(29% 0.06 168);
+  background: oklch(92% 0.045 166 / 0.72);
 }
 
 .nav-btn:disabled {
@@ -596,11 +608,11 @@ input:focus-visible {
 
 .tl-node {
   flex: none;
-  border: 1px solid rgba(243, 233, 210, 0.14);
+  border: 1px solid var(--screen-line);
   border-radius: 999px;
   padding: 0.4rem 0.85rem;
-  color: var(--ink-faint);
-  background: rgba(243, 233, 210, 0.05);
+  color: var(--screen-muted);
+  background: oklch(98% 0.018 88 / 0.58);
   font-size: 0.8rem;
   letter-spacing: 0.08em;
   white-space: nowrap;
@@ -617,7 +629,7 @@ input:focus-visible {
 
 .stage-foot {
   padding: 0.3rem 0 0.9rem;
-  color: rgba(138, 122, 102, 0.7);
+  color: var(--screen-muted);
   font-size: 0.72rem;
   letter-spacing: 0.2em;
   text-align: center;
