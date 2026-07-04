@@ -949,9 +949,10 @@ class GameService:
             "requirements": [
                 "Return one self-contained HTML document as result.html.",
                 "Make the HTML the actual idea-specific frontend demo, not a wrapper or progress dashboard.",
-                "Use distinct layout, palette, content, and interaction concept for this idea.",
-                "Include data-project-id and data-demo-kind on the main element.",
+                "Use a purpose-built layout, palette, content model, and interaction concept for this exact idea.",
+                "Include data-project-id, data-demo-kind, and data-idea-fingerprint on the main element.",
                 "Do not include a run-demo button, project intro shell, original idea label, or progress dashboard.",
+                "Do not describe fake random bugs; only show product states that belong to the idea.",
             ],
         }
 
@@ -967,7 +968,7 @@ class GameService:
             return None
         if "data-project-id" not in stripped:
             return None
-        blocked_shell_terms = ["运行 demo", "原始 idea", "项目进度", "ai hackathon demo"]
+        blocked_shell_terms = ["运行 demo", "原始 idea", "项目进度", "ai hackathon demo", "猫的照片识别成需求文档", "泡面角"]
         if any(term in stripped.lower() for term in blocked_shell_terms):
             return None
         return stripped
@@ -1037,13 +1038,7 @@ class GameService:
         return f"{cleaned} Demo"
 
     def _artifact_html(self, idea, team, title, current_form, progress, bug, plan):
-        if plan["kind"] == "cat-match":
-            return self._cat_match_artifact_html(idea, team, title, current_form, bug, plan)
-        if plan["kind"] == "workflow-brief":
-            return self._workflow_brief_artifact_html(idea, team, title, current_form, bug, plan)
-        if plan["kind"] == "stage-pitch":
-            return self._stage_pitch_artifact_html(idea, team, title, current_form, bug, plan)
-        return self._market_signal_artifact_html(idea, team, title, current_form, bug, plan)
+        return self._idea_specific_artifact_html(idea, team, title, current_form, progress, plan)
 
     def _artifact_css_tokens(self, plan):
         return (
@@ -1053,15 +1048,38 @@ class GameService:
             f"--ink: {html.escape(plan['ink'])};"
         )
 
-    def _cat_match_artifact_html(self, idea, team, title, current_form, bug, plan):
+    def _idea_specific_artifact_html(self, idea, team, title, current_form, progress, plan):
         safe_title = html.escape(title)
         safe_idea = html.escape(idea["text"])
         safe_form = html.escape(current_form)
         safe_team = html.escape(team["name"])
-        safe_bug = html.escape(bug or "演示数据偶尔会跑偏")
         safe_receipt = html.escape(idea["receipt_no"])
         safe_kind = html.escape(plan["kind"])
+        safe_label = html.escape(plan["label"])
+        fingerprint = html.escape(plan["fingerprint"])
         tokens = self._artifact_css_tokens(plan)
+        content = self._artifact_content_model(idea["text"], current_form, plan)
+        classes = {
+            "root": f"demo-{fingerprint}",
+            "panel": f"panel-{fingerprint}",
+            "rail": f"rail-{fingerprint}",
+            "action": f"action-{fingerprint}",
+        }
+        safe_classes = {key: html.escape(value) for key, value in classes.items()}
+        cards = "\n".join(
+            f'<article class="module module-{index}"><span>{html.escape(item["label"])}</span>'
+            f'<strong>{html.escape(item["value"])}</strong><p>{html.escape(item["detail"])}</p></article>'
+            for index, item in enumerate(content["modules"], start=1)
+        )
+        steps = "\n".join(
+            f'<li><b>{index:02d}</b><span>{html.escape(step)}</span></li>'
+            for index, step in enumerate(content["steps"], start=1)
+        )
+        controls = "\n".join(
+            f'<button type="button" data-result="{html.escape(control["result"])}">{html.escape(control["label"])}</button>'
+            for control in content["controls"]
+        )
+        progress_value = max(12, min(int(progress), 100))
         return f"""<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -1069,368 +1087,215 @@ class GameService:
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{safe_title}</title>
   <style>
-    :root {{ color-scheme: light; {tokens} }}
+    :root {{ color-scheme: light; {tokens} --quiet: oklch(97% .025 {plan['hue']}); --paper: oklch(99% .01 {plan['paperHue']}); }}
     * {{ box-sizing: border-box; }}
-    body {{ margin: 0; min-height: 100vh; color: var(--ink); background: linear-gradient(135deg, oklch(96% .09 98) 0%, var(--surface) 42%, oklch(91% .12 355) 100%); font-family: ui-rounded, 'Avenir Next', 'Trebuchet MS', sans-serif; }}
-    .match-app {{ width: min(1180px, calc(100% - 28px)); margin: 0 auto; padding: clamp(18px, 4vw, 44px) 0; }}
-    .match-shell {{ display: grid; grid-template-columns: .9fr 1.1fr; gap: clamp(18px, 4vw, 34px); align-items: stretch; }}
-    .match-copy {{ padding: clamp(18px, 4vw, 40px); border: 3px solid var(--ink); border-radius: 8px; background: oklch(98% .025 82); box-shadow: 8px 8px 0 var(--ink); }}
-    .kicker {{ font-weight: 900; color: oklch(44% .16 8); text-transform: uppercase; letter-spacing: 0; }}
-    h1 {{ margin: 16px 0; font-size: clamp(34px, 7vw, 82px); line-height: .92; letter-spacing: 0; }}
-    .lead {{ font-size: clamp(17px, 2.4vw, 24px); line-height: 1.35; max-width: 620px; }}
-    .toolbar {{ display: flex; flex-wrap: wrap; gap: 10px; margin-top: 28px; }}
-    .chip {{ border: 2px solid var(--ink); border-radius: 999px; padding: 9px 12px; background: var(--second); font-weight: 900; }}
-    .deck {{ display: grid; gap: 16px; }}
-    .profile-card {{ min-height: 410px; padding: 20px; border: 3px solid var(--ink); border-radius: 8px; background: linear-gradient(160deg, var(--accent), oklch(91% .18 98) 52%, oklch(98% .025 82)); box-shadow: 8px 8px 0 var(--ink); display: grid; grid-template-rows: auto 1fr auto; overflow: hidden; }}
-    .pet-face {{ width: 150px; height: 150px; border: 4px solid var(--ink); border-radius: 50%; background: radial-gradient(circle at 35% 38%, var(--ink) 0 7px, transparent 8px), radial-gradient(circle at 65% 38%, var(--ink) 0 7px, transparent 8px), radial-gradient(circle at 50% 58%, var(--ink) 0 9px, transparent 10px), var(--surface); margin: 0 auto; }}
-    .score {{ display: flex; justify-content: space-between; align-items: end; gap: 16px; }}
-    .score strong {{ font-size: clamp(48px, 9vw, 86px); line-height: .9; }}
-    .tags {{ display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }}
-    .tags span {{ padding: 8px 10px; border: 2px solid var(--ink); border-radius: 999px; background: oklch(98% .025 82); font-weight: 800; }}
-    .actions {{ display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }}
-    button {{ border: 3px solid var(--ink); border-radius: 8px; padding: 14px; background: oklch(98% .025 82); color: var(--ink); font: inherit; font-weight: 900; cursor: pointer; box-shadow: 0 4px 0 var(--ink); }}
-    button.primary {{ background: var(--accent); }}
-    .queue {{ display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }}
-    .mini {{ padding: 12px; min-height: 90px; border: 2px solid var(--ink); border-radius: 8px; background: oklch(98% .025 82); font-weight: 800; }}
-    #matchResult {{ margin-top: 14px; padding: 14px; border: 2px solid var(--ink); border-radius: 8px; background: var(--surface); font-weight: 900; }}
-    @media (max-width: 780px) {{ .match-shell {{ grid-template-columns: 1fr; }} .queue {{ grid-template-columns: 1fr; }} }}
+    body {{ margin: 0; min-height: 100vh; color: var(--ink); background: linear-gradient({plan['angle']}deg, var(--paper), var(--surface) 45%, var(--second)); font-family: {plan['fontStack']}; }}
+    .idea-specific-demo {{ min-height: 100vh; width: min(1240px, calc(100% - 28px)); margin: 0 auto; padding: clamp(18px, 4vw, 48px) 0; }}
+    .{safe_classes['root']} {{ display: grid; grid-template-columns: {plan['columns']}; gap: clamp(16px, 3vw, 34px); align-items: stretch; }}
+    .{safe_classes['panel']} {{ min-height: 520px; padding: clamp(20px, 5vw, 56px); border: {plan['border']}px solid var(--ink); border-radius: {plan['radius']}px; background: {plan['heroBackground']}; box-shadow: {plan['shadow']}; overflow: hidden; position: relative; }}
+    .{safe_classes['panel']}::after {{ content: "{fingerprint}"; position: absolute; right: clamp(16px, 4vw, 42px); bottom: clamp(14px, 3vw, 34px); font-size: clamp(44px, 13vw, 160px); line-height: .8; font-weight: 900; color: color-mix(in oklch, var(--ink) 10%, transparent); }}
+    .eyebrow {{ font-size: 13px; font-weight: 900; text-transform: uppercase; letter-spacing: .08em; }}
+    h1 {{ margin: clamp(16px, 3vw, 32px) 0; font-size: clamp(38px, 8vw, 92px); line-height: .9; letter-spacing: 0; max-width: 900px; }}
+    .lead {{ font-size: clamp(17px, 2.5vw, 27px); line-height: 1.34; max-width: 760px; text-wrap: pretty; }}
+    .module-grid {{ display: grid; grid-template-columns: repeat({plan['moduleColumns']}, minmax(0, 1fr)); gap: 12px; margin-top: clamp(22px, 4vw, 40px); }}
+    .module {{ min-height: {plan['moduleHeight']}px; padding: 15px; border: 2px solid var(--ink); border-radius: {max(6, plan['radius'] - 2)}px; background: color-mix(in oklch, var(--paper) 82%, var(--accent)); position: relative; z-index: 1; }}
+    .module span {{ display: block; font-size: 13px; font-weight: 900; opacity: .75; }}
+    .module strong {{ display: block; margin: 8px 0; font-size: clamp(24px, 4vw, 48px); line-height: .9; }}
+    .module p {{ margin: 0; line-height: 1.38; }}
+    .{safe_classes['rail']} {{ padding: clamp(18px, 3vw, 30px); border: {max(2, plan['border'] - 1)}px solid var(--ink); border-radius: {plan['radius']}px; background: var(--paper); box-shadow: {plan['railShadow']}; display: grid; align-content: space-between; gap: 18px; }}
+    .receipt {{ display: flex; justify-content: space-between; gap: 12px; padding-bottom: 12px; border-bottom: 2px solid color-mix(in oklch, var(--ink) 28%, transparent); font-weight: 900; }}
+    .steps {{ list-style: none; padding: 0; margin: 0; display: grid; gap: 12px; }}
+    .steps li {{ display: grid; grid-template-columns: 44px 1fr; gap: 12px; align-items: start; }}
+    .steps b {{ display: grid; place-items: center; height: 34px; border-radius: 999px; background: var(--accent); border: 2px solid var(--ink); }}
+    .stage-meter {{ height: 18px; border: 2px solid var(--ink); border-radius: 999px; background: var(--quiet); overflow: hidden; }}
+    .stage-meter span {{ display: block; width: {progress_value}%; height: 100%; background: linear-gradient(90deg, var(--accent), var(--second)); }}
+    .{safe_classes['action']} {{ display: grid; grid-template-columns: repeat({plan['controlColumns']}, minmax(0, 1fr)); gap: 10px; }}
+    button {{ min-height: 46px; border: 2px solid var(--ink); border-radius: {max(6, plan['radius'] - 4)}px; background: var(--accent); color: var(--ink); font: inherit; font-weight: 900; cursor: pointer; box-shadow: 0 4px 0 var(--ink); }}
+    #liveResult {{ min-height: 62px; padding: 14px; border: 2px solid var(--ink); border-radius: {max(6, plan['radius'] - 3)}px; background: var(--quiet); font-weight: 800; line-height: 1.42; }}
+    @media (max-width: 820px) {{ .{safe_classes['root']} {{ grid-template-columns: 1fr; }} .module-grid {{ grid-template-columns: 1fr; }} .{safe_classes['action']} {{ grid-template-columns: 1fr; }} }}
   </style>
 </head>
 <body>
-  <main class="match-app" data-project-id="{idea['id']}" data-receipt-no="{safe_receipt}" data-demo-kind="{safe_kind}">
-    <section class="match-shell">
-      <div class="match-copy">
-        <div class="kicker">Pet Match Studio · {safe_team}</div>
-        <h1>{safe_form}</h1>
-        <p class="lead">输入的想法已经变成一个宠物匹配前台：用户打开后先看推荐对象、匹配理由和下一步聊天开场。</p>
-        <div class="toolbar">
-          <span class="chip">同城可约</span>
-          <span class="chip">性格互补</span>
-          <span class="chip">疫苗已验证</span>
-          <span class="chip">{safe_receipt}</span>
-        </div>
-        <div id="matchResult">推荐解释：{safe_idea} 被拆成偏好标签、距离约束和主人沟通提示。</div>
-      </div>
-      <div class="deck">
-        <article class="profile-card">
-          <div class="score"><span>今日首推</span><strong>96%</strong></div>
-          <div>
-            <div class="pet-face" aria-label="推荐宠物头像"></div>
-            <div class="tags">
-              <span>慢热但粘人</span><span>接受视频相看</span><span>周末可见</span>
-            </div>
-          </div>
-          <div class="actions">
-            <button onclick="skipPet()">跳过</button>
-            <button class="primary" onclick="likePet()">喜欢</button>
-          </div>
-        </article>
-        <section class="queue">
-          <div class="mini">布偶 · 安静 · 距离 1.2km</div>
-          <div class="mini">橘猫 · 爱玩 · 今晚在线</div>
-          <div class="mini">奶牛猫 · 胆大 · 接受合照</div>
-        </section>
-      </div>
-    </section>
-  </main>
-  <script>
-    function likePet() {{
-      document.getElementById('matchResult').textContent = '已喜欢：系统生成开场白、主人确认卡和见面提醒。';
-    }}
-    function skipPet() {{
-      document.getElementById('matchResult').textContent = '已跳过：下一张推荐会降低活泼指数并提高同城权重。风险：{safe_bug}';
-    }}
-  </script>
-</body>
-</html>"""
-
-    def _workflow_brief_artifact_html(self, idea, team, title, current_form, bug, plan):
-        safe_title = html.escape(title)
-        safe_idea = html.escape(idea["text"])
-        safe_form = html.escape(current_form)
-        safe_team = html.escape(team["name"])
-        safe_bug = html.escape(bug or "摘要里可能混进玩笑话")
-        safe_receipt = html.escape(idea["receipt_no"])
-        safe_kind = html.escape(plan["kind"])
-        tokens = self._artifact_css_tokens(plan)
-        return f"""<!doctype html>
-<html lang="zh-CN">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{safe_title}</title>
-  <style>
-    :root {{ color-scheme: light; {tokens} }}
-    * {{ box-sizing: border-box; }}
-    body {{ margin: 0; min-height: 100vh; background: oklch(98% .018 246); color: var(--ink); font-family: Optima, 'Avenir Next', 'Trebuchet MS', sans-serif; }}
-    .brief-app {{ width: min(1180px, calc(100% - 28px)); margin: 0 auto; padding: clamp(18px, 4vw, 44px) 0; }}
-    .brief-grid {{ display: grid; grid-template-columns: 1.05fr .95fr; gap: 22px; align-items: start; }}
-    header {{ border-bottom: 4px solid var(--ink); padding-bottom: 18px; margin-bottom: 20px; }}
-    h1 {{ margin: 8px 0; font-size: clamp(32px, 6vw, 68px); line-height: .98; letter-spacing: 0; }}
-    .context {{ color: oklch(42% .06 255); font-size: 18px; line-height: 1.45; }}
-    .summary-board {{ display: grid; gap: 14px; padding: 18px; border: 2px solid oklch(87% .04 250); border-radius: 8px; background: linear-gradient(180deg, oklch(99% .006 250) 0%, oklch(95% .035 245) 100%); }}
-    .summary-row {{ display: grid; grid-template-columns: 130px 1fr; gap: 14px; padding: 14px; border: 1px solid oklch(91% .03 248); border-radius: 8px; background: oklch(99% .006 250); }}
-    .summary-row strong {{ color: oklch(42% .14 240); }}
-    .action-list {{ display: grid; gap: 12px; }}
-    .action-item {{ display: grid; grid-template-columns: auto 1fr auto; gap: 12px; align-items: center; padding: 14px; border: 2px solid var(--ink); border-radius: 8px; background: var(--surface); }}
-    .check {{ width: 28px; height: 28px; border-radius: 50%; background: var(--second); border: 2px solid var(--ink); display: grid; place-items: center; font-weight: 900; }}
-    aside {{ padding: 18px; border: 3px solid var(--ink); border-radius: 8px; background: linear-gradient(145deg, var(--accent), var(--second)); box-shadow: 8px 8px 0 var(--ink); }}
-    .metric {{ display: grid; grid-template-columns: 1fr auto; gap: 10px; padding: 14px 0; border-bottom: 2px solid oklch(26% .07 260 / .3); font-weight: 900; }}
-    .metric:last-child {{ border-bottom: 0; }}
-    button {{ margin-top: 18px; width: 100%; border: 3px solid var(--ink); border-radius: 8px; padding: 14px; background: oklch(99% .006 250); color: var(--ink); font: inherit; font-weight: 900; cursor: pointer; box-shadow: 0 4px 0 var(--ink); }}
-    #briefState {{ margin-top: 12px; padding: 14px; border-radius: 8px; background: oklch(99% .006 250 / .78); font-weight: 800; }}
-    @media (max-width: 780px) {{ .brief-grid {{ grid-template-columns: 1fr; }} .summary-row {{ grid-template-columns: 1fr; }} }}
-  </style>
-</head>
-<body>
-  <main class="brief-app" data-project-id="{idea['id']}" data-receipt-no="{safe_receipt}" data-demo-kind="{safe_kind}">
-    <header>
-      <div>{safe_team} · Brief Ops Console</div>
+  <main class="idea-specific-demo {safe_classes['root']}" data-project-id="{idea['id']}" data-receipt-no="{safe_receipt}" data-demo-kind="{safe_kind}" data-idea-fingerprint="{fingerprint}">
+    <section class="{safe_classes['panel']}">
+      <div class="eyebrow">{safe_label} / {safe_team}</div>
       <h1>{safe_form}</h1>
-      <p class="context">会议内容被压成摘要、行动项、负责人和截止时间；用户看到的是一个能直接接管会后跟进的工作台。</p>
-    </header>
-    <section class="brief-grid">
-      <div class="summary-board">
-        <div class="summary-row"><strong>摘要</strong><span>{safe_idea} 的核心诉求被归纳为“减少会后遗忘、明确责任、自动追踪”。</span></div>
-        <div class="summary-row"><strong>关键决定</strong><span>先上线三栏视图：摘要、行动项、风险。</span></div>
-        <div class="summary-row"><strong>风险</strong><span>{safe_bug}</span></div>
-      </div>
-      <aside>
-        <div class="metric"><span>行动项</span><span>4</span></div>
-        <div class="metric"><span>负责人</span><span>3</span></div>
-        <div class="metric"><span>今日截止</span><span>2</span></div>
-        <div class="action-list">
-          <div class="action-item"><span class="check">1</span><span>整理客户问题清单</span><strong>小林</strong></div>
-          <div class="action-item"><span class="check">2</span><span>补齐邮件模板</span><strong>阿倔</strong></div>
-          <div class="action-item"><span class="check">3</span><span>生成下次会议议程</span><strong>像素洁癖</strong></div>
-        </div>
-        <button onclick="resolveBrief()">标记行动项已同步</button>
-        <div id="briefState">等待团队确认纪要版本。</div>
-      </aside>
+      <p class="lead">{html.escape(content["lead"])}</p>
+      <div class="module-grid">{cards}</div>
     </section>
+    <aside class="{safe_classes['rail']}">
+      <div class="receipt"><span>{safe_receipt}</span><span>{fingerprint}</span></div>
+      <ol class="steps">{steps}</ol>
+      <div>
+        <div class="stage-meter" aria-label="项目完成进度"><span></span></div>
+        <p>{html.escape(content["status"])}</p>
+      </div>
+      <div class="{safe_classes['action']}">{controls}</div>
+      <div id="liveResult">{html.escape(content["initialResult"])}</div>
+    </aside>
   </main>
   <script>
-    function resolveBrief() {{
-      document.getElementById('briefState').textContent = '已同步：行动项进入负责人队列，下一封跟进邮件已排好。';
-    }}
+    document.querySelectorAll('button[data-result]').forEach((button) => {{
+      button.addEventListener('click', () => {{
+        document.getElementById('liveResult').textContent = button.dataset.result;
+      }});
+    }});
   </script>
 </body>
 </html>"""
 
-    def _stage_pitch_artifact_html(self, idea, team, title, current_form, bug, plan):
-        safe_title = html.escape(title)
-        safe_idea = html.escape(idea["text"])
-        safe_form = html.escape(current_form)
-        safe_team = html.escape(team["name"])
-        safe_bug = html.escape(bug or "评委可能追问商业模式")
-        safe_receipt = html.escape(idea["receipt_no"])
-        safe_kind = html.escape(plan["kind"])
-        tokens = self._artifact_css_tokens(plan)
-        return f"""<!doctype html>
-<html lang="zh-CN">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{safe_title}</title>
-  <style>
-    :root {{ color-scheme: light; {tokens} }}
-    * {{ box-sizing: border-box; }}
-    body {{ margin: 0; min-height: 100vh; color: var(--ink); background: linear-gradient(120deg, oklch(96% .07 93) 0%, oklch(92% .08 50) 48%, oklch(95% .035 292) 100%); font-family: Georgia, 'Times New Roman', serif; }}
-    .pitch-app {{ width: min(1180px, calc(100% - 28px)); margin: 0 auto; padding: clamp(20px, 4vw, 46px) 0; }}
-    .stage {{ display: grid; grid-template-columns: 1.1fr .9fr; gap: 24px; align-items: stretch; }}
-    .slide {{ min-height: 560px; padding: clamp(22px, 5vw, 54px); border: 4px solid var(--ink); border-radius: 8px; background: var(--surface); box-shadow: inset 0 -18px 0 oklch(78% .17 77 / .35), 10px 10px 0 var(--ink); }}
-    h1 {{ margin: 18px 0; font-size: clamp(42px, 8vw, 88px); line-height: .88; letter-spacing: 0; }}
-    .subtitle {{ font-size: clamp(18px, 2.6vw, 28px); line-height: 1.35; }}
-    .spotlight {{ margin-top: 30px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }}
-    .spotlight div {{ min-height: 120px; padding: 14px; border: 3px solid var(--ink); border-radius: 8px; background: oklch(98% .03 86); font-weight: 900; }}
-    .judge-panel {{ padding: 18px; border: 4px solid var(--ink); border-radius: 8px; background: linear-gradient(180deg, var(--accent), var(--second)); box-shadow: 10px 10px 0 var(--ink); }}
-    .timer {{ font-size: clamp(52px, 10vw, 96px); line-height: .9; font-weight: 900; }}
-    .qa {{ display: grid; gap: 12px; margin-top: 18px; }}
-    .qa article {{ padding: 14px; border: 2px solid var(--ink); border-radius: 8px; background: oklch(99% .006 80 / .82); }}
-    button {{ margin-top: 18px; width: 100%; border: 3px solid var(--ink); border-radius: 8px; padding: 14px; background: oklch(98% .03 86); color: var(--ink); font: inherit; font-weight: 900; cursor: pointer; box-shadow: 0 4px 0 var(--ink); }}
-    #pitchLine {{ margin-top: 14px; padding: 14px; border: 2px solid var(--ink); border-radius: 8px; background: oklch(98% .03 86); font-weight: 900; }}
-    @media (max-width: 780px) {{ .stage {{ grid-template-columns: 1fr; }} .spotlight {{ grid-template-columns: 1fr; }} }}
-  </style>
-</head>
-<body>
-  <main class="pitch-app" data-project-id="{idea['id']}" data-receipt-no="{safe_receipt}" data-demo-kind="{safe_kind}">
-    <section class="stage">
-      <div class="slide">
-        <div>{safe_team} · Pitch Stage Kit</div>
-        <h1>{safe_form}</h1>
-        <p class="subtitle">这个页面把想法变成路演现场可投屏的讲稿：卖点、证据、风险和评委问答同屏可见。</p>
-        <div class="spotlight">
-          <div>卖点：{safe_idea}</div>
-          <div>证据：现场 demo 可打开</div>
-          <div>风险：{safe_bug}</div>
-        </div>
-      </div>
-      <aside class="judge-panel">
-        <div>路演倒计时</div>
-        <div class="timer" id="timer">03:00</div>
-        <div class="qa">
-          <article><strong>评委问：</strong>用户为什么现在需要它？</article>
-          <article><strong>回答：</strong>因为原流程没有即时反馈，demo 先证明第一步。</article>
-          <article><strong>追问：</strong>如何扩展？先保存结果，再接邮件和打印票据。</article>
-        </div>
-        <button onclick="nextPitchLine()">切到下一句讲稿</button>
-        <div id="pitchLine">开场：我们没有承诺全做完，但已经把第一屏做出来了。</div>
-      </aside>
-    </section>
-  </main>
-  <script>
-    let line = 0;
-    const lines = ['痛点：用户现在只能靠想象。', '方案：把输入变成能操作的一页。', '收尾：二维码打开就是当前产物。'];
-    function nextPitchLine() {{
-      line = (line + 1) % lines.length;
-      document.getElementById('pitchLine').textContent = lines[line];
-    }}
-  </script>
-</body>
-</html>"""
-
-    def _market_signal_artifact_html(self, idea, team, title, current_form, bug, plan):
-        safe_title = html.escape(title)
-        safe_idea = html.escape(idea["text"])
-        safe_form = html.escape(current_form)
-        safe_team = html.escape(team["name"])
-        safe_bug = html.escape(bug or "样本量还不够")
-        safe_receipt = html.escape(idea["receipt_no"])
-        safe_kind = html.escape(plan["kind"])
-        tokens = self._artifact_css_tokens(plan)
-        return f"""<!doctype html>
-<html lang="zh-CN">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{safe_title}</title>
-  <style>
-    :root {{ color-scheme: light; {tokens} }}
-    * {{ box-sizing: border-box; }}
-    body {{ margin: 0; min-height: 100vh; background: oklch(98% .035 154); color: var(--ink); font-family: 'Avenir Next', Verdana, sans-serif; }}
-    .signal-app {{ width: min(1180px, calc(100% - 28px)); margin: 0 auto; padding: clamp(20px, 4vw, 46px) 0; }}
-    .signal-grid {{ display: grid; grid-template-columns: .9fr 1.1fr; gap: 24px; }}
-    .brief {{ padding: clamp(20px, 4vw, 44px); border: 3px solid var(--ink); border-radius: 8px; background: oklch(97% .045 154); box-shadow: 8px 8px 0 var(--ink); }}
-    h1 {{ margin: 14px 0; font-size: clamp(36px, 7vw, 80px); line-height: .92; letter-spacing: 0; }}
-    .lead {{ font-size: clamp(18px, 2.4vw, 26px); line-height: 1.35; }}
-    .market-board {{ display: grid; gap: 14px; }}
-    .signal-card {{ padding: 18px; border: 3px solid var(--ink); border-radius: 8px; background: linear-gradient(145deg, oklch(99% .006 154), var(--surface)); }}
-    .big {{ font-size: clamp(42px, 8vw, 76px); line-height: .9; font-weight: 900; }}
-    .segments {{ display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }}
-    .segment {{ padding: 14px; min-height: 130px; border: 2px solid var(--ink); border-radius: 8px; background: oklch(99% .006 154); font-weight: 800; }}
-    .bar {{ height: 16px; margin-top: 12px; border: 2px solid var(--ink); border-radius: 999px; background: linear-gradient(90deg, var(--accent) 0 68%, oklch(99% .006 154) 68% 100%); }}
-    button {{ margin-top: 18px; border: 3px solid var(--ink); border-radius: 8px; padding: 14px 18px; background: var(--second); color: oklch(99% .006 154); font: inherit; font-weight: 900; cursor: pointer; box-shadow: 0 4px 0 var(--ink); }}
-    #signalNote {{ margin-top: 14px; padding: 14px; border: 2px solid var(--ink); border-radius: 8px; background: oklch(99% .006 154); font-weight: 900; }}
-    @media (max-width: 780px) {{ .signal-grid, .segments {{ grid-template-columns: 1fr; }} }}
-  </style>
-</head>
-<body>
-  <main class="signal-app" data-project-id="{idea['id']}" data-receipt-no="{safe_receipt}" data-demo-kind="{safe_kind}">
-    <section class="signal-grid">
-      <div class="brief">
-        <div>{safe_team} · Signal Market Lab</div>
-        <h1>{safe_form}</h1>
-        <p class="lead">这个产物把想法变成市场信号板：用户是谁、为什么会点、第一屏如何说服他们，都在页面里直接展示。</p>
-        <button onclick="refreshSignal()">刷新用户信号</button>
-        <div id="signalNote">当前假设来自：{safe_idea}</div>
-      </div>
-      <div class="market-board">
-        <article class="signal-card"><span>需求强度</span><div class="big">68</div><div class="bar"></div></article>
-        <section class="segments">
-          <div class="segment">早期用户<br>愿意先试一个轻量页面</div>
-          <div class="segment">付费理由<br>节省第一次理解成本</div>
-          <div class="segment">主要风险<br>{safe_bug}</div>
-        </section>
-        <article class="signal-card">首屏文案：先给用户一个能点、能看、能分享的结果，再谈完整系统。</article>
-      </div>
-    </section>
-  </main>
-  <script>
-    function refreshSignal() {{
-      document.getElementById('signalNote').textContent = '信号刷新：已提高早期用户权重，并把转化假设放到首屏。';
-    }}
-  </script>
-</body>
-</html>"""
+    def _artifact_content_model(self, idea_text, current_form, plan):
+        if plan["kind"] == "social-matchmaker":
+            if "狗" in idea_text:
+                return {
+                    "lead": f"{current_form} 被做成一个犬类约见产品: 先判断遛弯时间、活动量和主人偏好,再给出可以立即确认的见面卡。",
+                    "modules": [
+                        {"label": "匹配对象", "value": "运动搭子", "detail": "按体型、活动量、遛弯半径生成推荐。"},
+                        {"label": "见面窗口", "value": "18:30", "detail": "把主人空闲时间和宠物精力高峰合并。"},
+                        {"label": "安全提示", "value": "牵引确认", "detail": "见面前确认疫苗、牵引和场地规则。"},
+                        {"label": "破冰话术", "value": "一起跑圈", "detail": "聊天从共同路线和训练目标开始。"},
+                        {"label": "路线卡", "value": "2.4km", "detail": "把见面点、饮水点和回家路线串成一张路线卡。"},
+                        {"label": "体力匹配", "value": "中高", "detail": "避免精力差太大的宠物被安排在同一次约见。"},
+                    ],
+                    "steps": ["选择犬种和活动强度", "锁定附近公园与时间段", "生成路线与饮水点", "生成主人确认卡", "保存下一次约见记录"],
+                    "controls": [
+                        {"label": "喜欢", "result": "已喜欢: 系统把这只狗加入今晚 18:30 的公园见面候选。"},
+                        {"label": "换路线", "result": "已切换路线: 推荐从河边慢跑改成社区短途散步。"},
+                        {"label": "降强度", "result": "强度已调整: 约见从慢跑改成 20 分钟轻松散步。"},
+                    ],
+                    "status": "现场版已经把核心匹配流程连成一屏。",
+                    "initialResult": "点击喜欢或换路线可以看到推荐结果即时变化。",
+                }
+            return {
+                "lead": f"{current_form} 被做成一个猫咪社交产品: 先看性格、绝育状态和主人沟通偏好,再决定是否发起一次低压力相看。",
+                "modules": [
+                    {"label": "今日推荐", "value": "96%", "detail": "综合性格、距离和主人可沟通时间。"},
+                    {"label": "相处节奏", "value": "慢热", "detail": "先交换近况,再安排短时间视频相看。"},
+                    {"label": "主人确认", "value": "3 项", "detail": "疫苗、绝育、见面环境都需要确认。"},
+                ],
+                "steps": ["输入猫咪性格", "筛掉不合适的相看节奏", "生成开场白", "保存喜欢列表"],
+                "controls": [
+                    {"label": "喜欢", "result": "已喜欢: 系统生成一条温和开场白,并把对方放入相看列表。"},
+                    {"label": "跳过", "result": "已跳过: 下一张推荐会降低活泼指数并提高距离权重。"},
+                ],
+                "status": "现场版已经能展示推荐卡、喜欢动作和下一步开场。",
+                "initialResult": "点击喜欢或跳过可以直接更新当前推荐结果。",
+            }
+        if plan["kind"] == "briefing-workbench":
+            return {
+                "lead": f"{current_form} 被做成一个会后工作台: 会议进入系统后直接拆成摘要、行动项、负责人和截止时间。",
+                "modules": [
+                    {"label": "摘要", "value": "3 段", "detail": "压缩成背景、决定、争议三块。"},
+                    {"label": "行动项", "value": "4 条", "detail": "每条都带负责人和下一次提醒。"},
+                    {"label": "同步渠道", "value": "邮件", "detail": "确认后可以发送给参会人。"},
+                    {"label": "追踪状态", "value": "待确认", "detail": "保留未认领事项,避免会后丢失。"},
+                ],
+                "steps": ["粘贴会议记录", "抽取决定与行动项", "分配负责人", "生成跟进邮件"],
+                "controls": [
+                    {"label": "确认行动项", "result": "行动项已确认: 负责人列表和截止时间已进入跟进队列。"},
+                    {"label": "重写摘要", "result": "摘要已压缩: 当前版本保留决定,删除重复讨论。"},
+                ],
+                "status": "现场版已经把会议输入变成可追踪任务。",
+                "initialResult": "行动项等待确认,确认后会进入跟进队列。",
+            }
+        if plan["kind"] == "pitch-console":
+            return {
+                "lead": f"{current_form} 被做成一个路演控制台: 卖点、证据、演示入口和评委追问都放在同一个投屏页面。",
+                "modules": [
+                    {"label": "卖点", "value": "一句话", "detail": "把 idea 压成现场能听懂的主张。"},
+                    {"label": "证据", "value": "可打开", "detail": "评委扫码后能看到当前 HTML 产物。"},
+                    {"label": "追问", "value": "3 个", "detail": "准备用户、成本、扩展性回答。"},
+                ],
+                "steps": ["选择路演角度", "生成三分钟讲稿", "绑定演示链接", "记录评委反馈"],
+                "controls": [
+                    {"label": "下一句讲稿", "result": "讲稿切换: 现在强调用户第一次看到结果的价值。"},
+                    {"label": "记录问题", "result": "问题已记录: 下一版会补充商业模式回答。"},
+                ],
+                "status": "现场版已经能支撑一次三分钟演示。",
+                "initialResult": "等待切换讲稿或记录评委问题。",
+            }
+        return {
+            "lead": f"{current_form} 被做成一个市场验证页: 先展示目标用户、核心承诺、试用入口和第一批反馈。",
+            "modules": [
+                {"label": "目标用户", "value": "早期试用", "detail": "把最愿意尝试的人群放在首屏。"},
+                {"label": "需求强度", "value": "68", "detail": "用现场输入模拟第一轮信号。"},
+                {"label": "转化动作", "value": "留资", "detail": "用户看完后只需要留下联系方式。"},
+            ],
+            "steps": ["定义目标用户", "生成首屏承诺", "展示试用路径", "收集第一轮信号"],
+            "controls": [
+                {"label": "刷新信号", "result": "信号已刷新: 首屏会更强调最直接的用户收益。"},
+                {"label": "记录反馈", "result": "反馈已记录: 下一版会把留资入口提前。"},
+            ],
+            "status": "现场版已经可以展示用户、承诺和转化路径。",
+            "initialResult": "等待刷新用户信号或记录现场反馈。",
+        }
 
     def _artifact_plan(self, idea_text, current_form):
         text = f"{idea_text} {current_form}".lower()
         if any(word in text for word in ["猫", "狗", "宠物", "相亲"]):
-            kind = "cat-match"
+            kind = "social-matchmaker"
         elif any(word in text for word in ["会议", "总结", "日报", "邮件", "文档"]):
-            kind = "workflow-brief"
+            kind = "briefing-workbench"
         elif any(word in text for word in ["评委", "路演", "舞台", "投票"]):
-            kind = "stage-pitch"
+            kind = "pitch-console"
         else:
-            kinds = ["market-signal", "workflow-brief", "stage-pitch", "cat-match"]
+            kinds = ["market-signal", "briefing-workbench", "pitch-console", "social-matchmaker"]
             digest = hashlib.sha1(text.encode("utf-8")).hexdigest()
             kind = kinds[int(digest[:2], 16) % len(kinds)]
+        digest = hashlib.sha1(text.encode("utf-8")).hexdigest()
+        def pick(index):
+            offset = (index * 2) % len(digest)
+            return int(digest[offset:offset + 2], 16)
+        hue = 24 + pick(1) % 300
+        paper_hue = (hue + 28) % 360
+        accent = f"oklch({62 + pick(2) % 18}% .{12 + pick(3) % 9} {hue})"
+        second = f"oklch({78 + pick(4) % 14}% .{8 + pick(5) % 10} {(hue + 72) % 360})"
+        surface = f"oklch({88 + pick(6) % 8}% .{3 + pick(7) % 8} {(hue + 156) % 360})"
+        ink = f"oklch({20 + pick(8) % 9}% .{4 + pick(9) % 5} {(hue + 220) % 360})"
+        columns = ["1.35fr .65fr", ".82fr 1.18fr", "1fr 1fr"][pick(10) % 3]
+        font_stacks = [
+            "Optima, 'Avenir Next', 'Trebuchet MS', sans-serif",
+            "Georgia, 'Times New Roman', serif",
+            "'Gill Sans', 'Avenir Next', Verdana, sans-serif",
+        ]
+        hero_backgrounds = [
+            "linear-gradient(155deg, var(--paper), color-mix(in oklch, var(--accent) 34%, var(--paper)))",
+            "radial-gradient(circle at 18% 18%, var(--second), transparent 34%), linear-gradient(145deg, var(--paper), var(--surface))",
+            "linear-gradient(90deg, color-mix(in oklch, var(--accent) 32%, var(--paper)), var(--paper) 62%, var(--surface))",
+        ]
+        labels = {
+            "social-matchmaker": "Live Match Product",
+            "briefing-workbench": "Live Briefing Workbench",
+            "pitch-console": "Live Pitch Console",
+            "market-signal": "Live Market Signal",
+        }
         plans = {
-            "cat-match": {
-                "kind": "cat-match",
-                "label": "Pet Match Studio",
-                "accent": "oklch(72% .19 7)",
-                "second": "oklch(90% .18 98)",
-                "surface": "oklch(87% .14 168)",
-                "ink": "oklch(23% .07 325)",
-                "layout": ".9fr 1.1fr",
-            },
-            "workflow-brief": {
-                "kind": "workflow-brief",
-                "label": "Brief Ops Console",
-                "accent": "oklch(78% .14 225)",
-                "second": "oklch(88% .18 133)",
-                "surface": "oklch(94% .055 304)",
-                "ink": "oklch(25% .065 260)",
-                "layout": "1.2fr .8fr",
-            },
-            "stage-pitch": {
-                "kind": "stage-pitch",
-                "label": "Pitch Stage Kit",
-                "accent": "oklch(78% .17 77)",
-                "second": "oklch(68% .19 38)",
-                "surface": "oklch(95% .035 292)",
-                "ink": "oklch(22% .055 65)",
-                "layout": "1fr 1fr",
-            },
-            "market-signal": {
-                "kind": "market-signal",
-                "label": "Signal Market Lab",
-                "accent": "oklch(74% .16 154)",
-                "second": "oklch(58% .18 285)",
-                "surface": "oklch(96% .05 154)",
-                "ink": "oklch(24% .055 160)",
-                "layout": ".85fr 1.15fr",
-            },
+            item: {
+                "kind": item,
+                "label": labels[item],
+                "accent": accent,
+                "second": second,
+                "surface": surface,
+                "ink": ink,
+                "layout": columns,
+                "fingerprint": digest[:8],
+                "hue": hue,
+                "paperHue": paper_hue,
+                "angle": 105 + pick(11) % 70,
+                "columns": columns,
+                "moduleColumns": 2 + pick(12) % 2,
+                "moduleHeight": 126 + pick(13) % 44,
+                "controlColumns": 1 + pick(14) % 2,
+                "border": 2 + pick(15) % 3,
+                "radius": [2, 6, 8][pick(16) % 3],
+                "heroBackground": hero_backgrounds[pick(17) % len(hero_backgrounds)],
+                "shadow": ["8px 8px 0 var(--ink)", "0 18px 0 color-mix(in oklch, var(--ink) 16%, transparent)", "none"][pick(18) % 3],
+                "railShadow": ["6px 6px 0 var(--ink)", "none", "0 14px 0 color-mix(in oklch, var(--ink) 14%, transparent)"][pick(19) % 3],
+                "fontStack": font_stacks[pick(20) % len(font_stacks)],
+            }
+            for item in ["social-matchmaker", "briefing-workbench", "pitch-console", "market-signal"]
         }
         return plans[kind]
-
-    def _artifact_widget_html(self, plan, safe_form):
-        if plan["kind"] == "cat-match":
-            return f'<div class="pet-card"><span>喵缘指数 92</span><strong>{safe_form}</strong><span>今晚推荐 3 只搭子</span></div>'
-        if plan["kind"] == "workflow-brief":
-            return f'<div class="brief-card"><span>摘要</span><strong>{safe_form}</strong><span>行动项 4 / 风险 1</span></div>'
-        if plan["kind"] == "stage-pitch":
-            return f'<div class="stage-card"><span>路演计时 03:00</span><strong>{safe_form}</strong><span>评委问题预案已生成</span></div>'
-        return f'<div class="market-card"><span>热度 +37%</span><strong>{safe_form}</strong><span>首批用户画像已锁定</span></div>'
-
-    def _artifact_tagline(self, current_form, plan):
-        if plan["kind"] == "cat-match":
-            return f"把“{current_form}”做成宠物社交入口: 先给用户一张能扫码体验的匹配卡。"
-        if plan["kind"] == "workflow-brief":
-            return f"把“{current_form}”做成工作流控制台: 自动提炼摘要、行动项和下一步。"
-        if plan["kind"] == "stage-pitch":
-            return f"把“{current_form}”包装成路演舞台工具: 一屏展示卖点、风险和评委问答。"
-        return f"把“{current_form}”做成市场信号页: 让评委直接看到用户、指标和转化假设。"
-
-    def _artifact_demo_result(self, current_form, plan):
-        if plan["kind"] == "cat-match":
-            return f"核心展示: {current_form} 正在生成推荐理由、匹配标签和聊天开场。"
-        if plan["kind"] == "workflow-brief":
-            return f"核心展示: {current_form} 已整理出摘要、待办、负责人和截止时间。"
-        if plan["kind"] == "stage-pitch":
-            return f"核心展示: {current_form} 已切成舞台讲稿、评委问题和获奖话术。"
-        return f"核心展示: {current_form} 已映射出用户分群、需求强度和首屏卖点。"
 
     def _idea_progress_html(self, idea, artifact):
         team = self._team_row(idea["team_id"]) if idea["team_id"] else None
@@ -1582,8 +1447,8 @@ class GameService:
         if progress >= 80:
             return f"{text} 的演示按钮状态提示还不够清楚"
         if progress >= 40:
-            return f"{text} 的登录页把用户送去泡面角"
-        return f"{text} 的原型会把猫的照片识别成需求文档"
+            return f"{text} 的输入结果还需要更明确的下一步"
+        return f"{text} 的首屏信息层级还需要整理"
 
     def _new_receipt_no(self, edition_no):
         next_id = self.conn.execute("SELECT COUNT(*) FROM ideas").fetchone()[0] + 1

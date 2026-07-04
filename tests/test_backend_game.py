@@ -253,8 +253,8 @@ class GameServiceTest(unittest.TestCase):
         self.assertIn("text/html", visual_page["contentType"])
         self.assertIn("给猫做相亲App", visual_page["body"])
         self.assertIn("data-project-id", visual_page["body"])
-        self.assertIn("match-app", visual_page["body"])
-        self.assertIn("profile-card", visual_page["body"])
+        self.assertIn("data-idea-fingerprint", visual_page["body"])
+        self.assertIn("idea-specific-demo", visual_page["body"])
         self.assertIn("linear-gradient", visual_page["body"])
         self.assertIn("喜欢", visual_page["body"])
         self.assertNotIn("运行 demo", visual_page["body"])
@@ -262,6 +262,7 @@ class GameServiceTest(unittest.TestCase):
         self.assertNotIn("AI Hackathon Demo", visual_page["body"])
         self.assertNotIn("完成度", visual_page["body"])
         self.assertNotIn("项目进度", visual_page["body"])
+        self.assertNotIn("猫的照片识别成需求文档", visual_page["body"])
 
     def test_finished_project_does_not_keep_releasing_artifacts(self):
         idea = self.game.submit_idea({"text": "给猫做相亲App"})
@@ -279,6 +280,8 @@ class GameServiceTest(unittest.TestCase):
 
     def test_late_stage_bug_copy_does_not_hide_demo_from_judges(self):
         self.assertNotIn("只在评委没看时可用", self.game._bug_for("给猫做相亲App", 80))
+        self.assertNotIn("泡面角", self.game._bug_for("给会议做总结器", 40))
+        self.assertNotIn("猫的照片识别成需求文档", self.game._bug_for("给会议做总结器", 0))
 
     def test_idea_validation_rejects_sensitive_or_long_text_without_mutation(self):
         with self.assertRaises(ApiError) as raised:
@@ -328,35 +331,47 @@ class GameServiceTest(unittest.TestCase):
         self.assertGreaterEqual(len(project["commits"]), 1)
         self.assertIn("html", artifact["contentType"])
         self.assertIn("给猫做相亲App", artifact["body"])
-        self.assertIn("match-app", artifact["body"])
-        self.assertIn("profile-card", artifact["body"])
+        self.assertIn("data-idea-fingerprint", artifact["body"])
+        self.assertIn("idea-specific-demo", artifact["body"])
         self.assertIn("linear-gradient", artifact["body"])
         self.assertIn("data-project-id", artifact["body"])
         self.assertNotIn("运行 demo", artifact["body"])
         self.assertNotIn("原始 idea", artifact["body"])
         self.assertNotIn("AI Hackathon Demo", artifact["body"])
         self.assertNotIn("完成度", artifact["body"])
+        self.assertNotIn("猫的照片识别成需求文档", artifact["body"])
 
     def test_each_idea_gets_distinct_visual_demo_shape(self):
         first = self.game.submit_idea({"text": "给猫做相亲App"})
         second = self.game.submit_idea({"text": "给会议做总结器"})
+        third = self.game.submit_idea({"text": "给狗做相亲App"})
 
         self.game.tick(now=100)
 
         first_body = self.game.visual_artifact_page(first["ideaId"])["body"]
         second_body = self.game.visual_artifact_page(second["ideaId"])["body"]
+        third_body = self.game.visual_artifact_page(third["ideaId"])["body"]
 
-        self.assertIn('data-demo-kind="cat-match"', first_body)
-        self.assertIn('data-demo-kind="workflow-brief"', second_body)
-        self.assertIn('class="profile-card"', first_body)
-        self.assertIn('class="summary-board"', second_body)
+        self.assertIn('data-demo-kind="social-matchmaker"', first_body)
+        self.assertIn('data-demo-kind="briefing-workbench"', second_body)
+        self.assertIn('data-demo-kind="social-matchmaker"', third_body)
+        self.assertIn("data-idea-fingerprint", first_body)
+        self.assertIn("data-idea-fingerprint", second_body)
+        self.assertIn("data-idea-fingerprint", third_body)
         self.assertIn("喜欢", first_body)
         self.assertIn("行动项", second_body)
         self.assertNotIn("运行 demo", first_body)
         self.assertNotIn("运行 demo", second_body)
         self.assertIn("--accent: oklch(", first_body)
         self.assertIn("--accent: oklch(", second_body)
+        self.assertNotIn("class=\"profile-card\"", first_body)
+        self.assertNotIn("class=\"summary-board\"", second_body)
+        self.assertNotIn("class=\"profile-card\"", third_body)
+        self.assertNotIn("猫的照片识别成需求文档", first_body)
+        self.assertNotIn("泡面角", second_body)
         self.assertNotEqual(first_body, second_body)
+        self.assertNotEqual(first_body, third_body)
+        self.assertGreater(abs(len(first_body) - len(third_body)), 250)
 
     def test_artifact_generation_asks_llm_for_frontend_html(self):
         self.llm.results = [

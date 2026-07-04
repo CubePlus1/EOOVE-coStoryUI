@@ -177,6 +177,9 @@
 - Bad: serving a generic artifact shell with "run demo", "original idea",
   "project progress", or "AI Hackathon Demo" copy at `/artifacts/idea-:id.html`;
   those words belong on the progress page if needed, not in the visual demo.
+- Bad: rotating through a small set of fixed visual artifact templates. Fallback
+  artifacts must carry an idea fingerprint and vary structure, class names,
+  content modules, and CSS tokens from the submitted idea text.
 - Bad: reintroducing token requirements for `/api/print/pending` or
   `/api/print/ack` without an explicit product decision and matching tests.
 
