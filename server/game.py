@@ -1580,7 +1580,7 @@ class GameService:
 
     def _bug_for(self, text, progress):
         if progress >= 80:
-            return f"{text} 的演示按钮只在评委没看时可用"
+            return f"{text} 的演示按钮状态提示还不够清楚"
         if progress >= 40:
             return f"{text} 的登录页把用户送去泡面角"
         return f"{text} 的原型会把猫的照片识别成需求文档"

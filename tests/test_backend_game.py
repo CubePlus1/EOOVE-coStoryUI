@@ -277,6 +277,9 @@ class GameServiceTest(unittest.TestCase):
         self.assertEqual(self.game.idea(idea["ideaId"])["artifact"]["version"], finished_version)
         self.assertEqual(self.query_value("SELECT COUNT(*) FROM project_commits"), finished_commits)
 
+    def test_late_stage_bug_copy_does_not_hide_demo_from_judges(self):
+        self.assertNotIn("只在评委没看时可用", self.game._bug_for("给猫做相亲App", 80))
+
     def test_idea_validation_rejects_sensitive_or_long_text_without_mutation(self):
         with self.assertRaises(ApiError) as raised:
             self.game.submit_idea({"text": "毁灭全世界"})
