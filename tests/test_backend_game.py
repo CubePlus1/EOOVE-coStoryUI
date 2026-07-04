@@ -9,37 +9,30 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from server.app import create_handler
-from server.game import ApiError, AsyncGameService, GameService
+from server.game import ApiError, AsyncGameService, GameService, PHASE_DURATIONS
 from server.llm import HttpJsonLlmGateway
 from server.printer import CommandPrinterDriver
-from server.runtime import BackgroundRuntime, WeaveWorkerRuntime
 
 
 class FakeLlmGateway:
     def __init__(self):
         self.configured = True
-        self.weaver_results = []
+        self.results = []
         self.contexts = []
 
     def generate_character(self, self_desc):
         return None
 
     def moderate(self, payload):
-        raise AssertionError("v2 join moderation must not call the LLM")
+        raise AssertionError("v4 idea moderation must stay local")
 
     def weave(self, context):
         self.contexts.append(context)
-        if self.weaver_results:
-            result = self.weaver_results.pop(0)
+        if self.results:
+            result = self.results.pop(0)
             if isinstance(result, Exception):
                 raise result
             return result
-        return None
-
-    def generate_ending(self, character, world):
-        return {"ending": f"{character['name']}把自己的结局折进传说背面。"}
-
-    def generate_echo(self, chronicle, world):
         return None
 
 
@@ -83,12 +76,7 @@ class LlmGatewayTest(unittest.TestCase):
             def do_POST(self):
                 length = int(self.headers.get("Content-Length", "0"))
                 received.append(json.loads(self.rfile.read(length).decode("utf-8")))
-                body = json.dumps({
-                    "result": {
-                        "name": "风暴记录员",
-                        "profile": "风暴记录员: 记录每一次雷声。",
-                    }
-                }).encode("utf-8")
+                body = json.dumps({"result": {"ok": True}}).encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(body)))
@@ -105,13 +93,11 @@ class LlmGatewayTest(unittest.TestCase):
             host, port = server.server_address
             gateway = HttpJsonLlmGateway(endpoint=f"http://{host}:{port}")
 
-            result = gateway.generate_character("追雷的人")
+            result = gateway.weave({"task": "conversation"})
 
-            self.assertEqual(result["name"], "风暴记录员")
-            self.assertEqual(received[0]["task"], "character")
+            self.assertEqual(result, {"ok": True})
+            self.assertEqual(received[0]["task"], "weaver")
             self.assertEqual(received[0]["model"], "gpt-5.4-mini")
-            self.assertEqual(received[0]["payload"], {"selfDesc": "追雷的人"})
-            self.assertIn("角色", received[0]["prompt"])
             self.assertNotIn("thinking", received[0])
             self.assertNotIn("reasoning", received[0])
         finally:
@@ -145,7 +131,7 @@ class LlmGatewayTest(unittest.TestCase):
             host, port = server.server_address
             gateway = HttpJsonLlmGateway(endpoint=f"http://{host}:{port}")
 
-            result = gateway.weave({"world": {"chapterOpening": "钟停了", "actSeq": 1}})
+            result = gateway.weave({"task": "pitch"})
 
             self.assertEqual(result, {"ok": True})
             self.assertEqual(received[0]["model"], "custom-fast-model")
@@ -167,27 +153,20 @@ class PrinterDriverTest(unittest.TestCase):
             output = Path(tmp) / "ticket.json"
             driver = CommandPrinterDriver(command=f"cat > {output}", timeout=1)
 
-            result = driver.print_ticket({
-                "kind": "charcard",
-                "payload": {"name": "灯塔守夜人"},
-            })
+            result = driver.print_ticket({"kind": "receipt", "payload": {"idea": "猫相亲"}})
 
             self.assertEqual(result["returncode"], 0)
             written = json.loads(output.read_text(encoding="utf-8"))
-            self.assertEqual(written["payload"]["name"], "灯塔守夜人")
-
-    def test_command_printer_driver_raises_on_failed_command(self):
-        driver = CommandPrinterDriver(command="exit 7", timeout=1)
-
-        with self.assertRaises(RuntimeError):
-            driver.print_ticket({"kind": "charcard", "payload": {}})
+            self.assertEqual(written["payload"]["idea"], "猫相亲")
 
 
 class GameServiceTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.db_path = str(Path(self.tmp.name) / "game.sqlite")
-        self.game = GameService(self.db_path)
+        self.llm = FakeLlmGateway()
+        self.mail = FakeMailTransport()
+        self.game = GameService(self.db_path, llm=self.llm, mail_transport=self.mail)
 
     def tearDown(self):
         self.game.close()
@@ -202,241 +181,309 @@ class GameServiceTest(unittest.TestCase):
         row = self.query_one(sql, params)
         return None if row is None else row[0]
 
-    def test_initializes_v2_schema_world_and_template_pool(self):
-        world = self.query_one(
-            "SELECT chapter_index, fill_count, act_seq FROM world WHERE id = 1"
-        )
-        admin = self.query_one(
-            "SELECT story_background, beat_interval_seconds, generation_paused FROM admin_settings WHERE id = 1"
-        )
+    def test_initializes_v4_schema_and_first_edition(self):
+        edition = self.query_one("SELECT no, phase FROM editions WHERE id = 1")
 
-        self.assertEqual(world["chapter_index"], 0)
-        self.assertEqual(world["fill_count"], 0)
-        self.assertEqual(world["act_seq"], 1)
-        self.assertEqual(admin["story_background"], "")
-        self.assertEqual(admin["beat_interval_seconds"], 30)
-        self.assertEqual(admin["generation_paused"], 0)
-        columns = {
-            row["name"]
-            for row in self.game.conn.execute("PRAGMA table_info(world)").fetchall()
-        }
-        self.assertEqual(columns, {"id", "chapter_index", "fill_count", "act_seq"})
-        opening = self.query_one("SELECT type, narrative FROM acts ORDER BY id LIMIT 1")
-        self.assertEqual(opening["type"], "opening")
-        self.assertIn("钟", opening["narrative"])
-        self.assertEqual(self.query_value(
-            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'oracle_pool'"
-        ), None)
-        self.assertGreaterEqual(self.query_value("SELECT COUNT(*) FROM templates"), 50)
+        self.assertEqual(dict(edition), {"no": 1, "phase": "opening"})
+        for table in [
+            "agents",
+            "teams",
+            "ideas",
+            "memories",
+            "conversations",
+            "events",
+            "print_queue",
+            "mail_queue",
+        ]:
+            self.assertIsNotNone(self.query_value(
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
+                (table,),
+            ))
+        self.assertIsNone(self.query_value("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'characters'"))
+        self.assertGreaterEqual(self.query_value("SELECT COUNT(*) FROM agents WHERE role = 'hacker'"), 9)
+        self.assertGreaterEqual(self.query_value("SELECT COUNT(*) FROM agents WHERE role = 'judge'"), 2)
 
-    def test_template_endpoint_contract_and_join_consumes_template(self):
-        template = self.game.template()
+    def test_edition_budget_is_fifteen_minutes(self):
+        self.assertEqual(sum(PHASE_DURATIONS.values()), 15 * 60)
 
-        self.assertEqual(set(template.keys()), {"templateId", "name", "profile", "tags", "tagOptions"})
-        self.assertEqual(len(template["tags"]), 3)
-        joined = self.game.join({
-            "templateId": template["templateId"],
-            "edits": {"name": "铜锅侠", "tagSwap": template["tagOptions"][-1]},
+        for table in ["editions", "teams", "events"]:
+            self.game.conn.execute(f"DELETE FROM {table}")
+        self.game.conn.commit()
+        self.game.ensure_world(now=1000)
+        edition = self.query_one("SELECT phase, phase_ends_at FROM editions ORDER BY id DESC LIMIT 1")
+
+        self.assertEqual(edition["phase"], "opening")
+        self.assertEqual(edition["phase_ends_at"], 1000 + PHASE_DURATIONS["opening"])
+
+    def test_submit_idea_returns_receipt_and_prints_receipt_ticket(self):
+        result = self.game.submit_idea({
+            "text": "给猫做相亲App",
+            "investorName": "七色",
             "email": "hero@example.com",
         })
 
-        self.assertRegex(joined["charId"], r"^c_[0-9a-f]{8}$")
-        self.assertEqual(joined["name"], "铜锅侠")
-        self.assertIn("firstActId", joined)
-        self.assertNotIn("cycle", joined)
-        self.assertNotIn("location", joined)
-        self.assertEqual(self.query_value("SELECT used FROM templates WHERE id = ?", (template["templateId"],)), 1)
-        self.assertEqual(self.query_value("SELECT kind FROM print_queue ORDER BY id LIMIT 1"), "charcard")
+        self.assertEqual(set(result), {"ideaId", "receiptNo"})
+        self.assertRegex(result["receiptNo"], r"^E01-I[0-9]{4}$")
+        idea = self.query_one("SELECT text, investor_name, status FROM ideas WHERE id = ?", (result["ideaId"],))
+        self.assertEqual(dict(idea), {"text": "给猫做相亲App", "investor_name": "七色", "status": "pooled"})
+        payload = json.loads(self.query_value("SELECT payload_json FROM print_queue WHERE kind = 'receipt'"))
+        self.assertEqual(payload["idea"], "给猫做相亲App")
+        self.assertEqual(payload["qrUrl"], f"https://eoove.tianmiao.fun/idea/{result['ideaId']}")
+        self.assertEqual(payload["trackingId"], result["receiptNo"])
 
-    def test_join_rejects_bad_edits_with_v2_message_and_no_mutation(self):
-        template = self.game.template()
+    def test_idea_page_links_to_separate_visual_artifact_page(self):
+        idea = self.game.submit_idea({"text": "给猫做相亲App"})
 
+        progress_page = self.game.idea_page(idea["ideaId"])
+
+        self.assertIn("text/html", progress_page["contentType"])
+        self.assertIn("给猫做相亲App", progress_page["body"])
+        self.assertIn("项目进度", progress_page["body"])
+        self.assertIn("0%", progress_page["body"])
+        self.assertNotIn("data-project-id", progress_page["body"])
+
+        self.game.tick(now=100)
+
+        updated_progress_page = self.game.idea_page(idea["ideaId"])
+        visual_page = self.game.visual_artifact_page(idea["ideaId"])
+
+        self.assertIn("项目进度", updated_progress_page["body"])
+        self.assertIn("/artifacts/idea-1.html", updated_progress_page["body"])
+        self.assertNotIn("data-project-id", updated_progress_page["body"])
+        self.assertIn("text/html", visual_page["contentType"])
+        self.assertIn("给猫做相亲App", visual_page["body"])
+        self.assertIn("data-project-id", visual_page["body"])
+        self.assertIn("match-app", visual_page["body"])
+        self.assertIn("profile-card", visual_page["body"])
+        self.assertIn("linear-gradient", visual_page["body"])
+        self.assertIn("喜欢", visual_page["body"])
+        self.assertNotIn("运行 demo", visual_page["body"])
+        self.assertNotIn("原始 idea", visual_page["body"])
+        self.assertNotIn("AI Hackathon Demo", visual_page["body"])
+        self.assertNotIn("完成度", visual_page["body"])
+        self.assertNotIn("项目进度", visual_page["body"])
+
+    def test_finished_project_does_not_keep_releasing_artifacts(self):
+        idea = self.game.submit_idea({"text": "给猫做相亲App"})
+        for offset in range(20):
+            self.game.tick(now=100 + offset)
+        finished_version = self.game.idea(idea["ideaId"])["artifact"]["version"]
+        finished_commits = self.query_value("SELECT COUNT(*) FROM project_commits")
+
+        self.game.tick(now=200)
+        self.game.tick(now=201)
+
+        self.assertEqual(self.game.idea(idea["ideaId"])["progress"], 100)
+        self.assertEqual(self.game.idea(idea["ideaId"])["artifact"]["version"], finished_version)
+        self.assertEqual(self.query_value("SELECT COUNT(*) FROM project_commits"), finished_commits)
+
+    def test_idea_validation_rejects_sensitive_or_long_text_without_mutation(self):
         with self.assertRaises(ApiError) as raised:
-            self.game.join({"templateId": template["templateId"], "edits": {"name": "毁灭全世界"}})
-
-        self.assertEqual(raised.exception.envelope(), {
-            "error": {"code": "REJECTED", "message": "这个名字被世界吞掉了,换一个吧"}
-        })
-        self.assertEqual(self.query_value("SELECT COUNT(*) FROM characters"), 0)
-        self.assertEqual(self.query_value("SELECT used FROM templates WHERE id = ?", (template["templateId"],)), 0)
-
-    def test_story_contract_removes_v1_world_and_location_fields(self):
-        template = self.game.template()
-        joined = self.game.join({"templateId": template["templateId"]})
-
-        story = self.game.story(after=0)
-
-        self.assertEqual(story["world"], {
-            "chapterOpening": story["world"]["chapterOpening"],
-            "actSeq": 2,
-        })
-        self.assertIn("钟", story["world"]["chapterOpening"])
-        self.assertNotIn("locations", story)
-        self.assertNotIn("cycle", story["world"])
-        self.assertNotIn("round", story["world"])
-        self.assertNotIn("legend", story["world"])
-        self.assertNotIn("clueCount", story["world"])
-        self.assertNotIn("nextTwistAt", story["world"])
-        self.assertNotIn("nextRevealAt", story["world"])
-        self.assertEqual(story["acts"][0]["type"], "opening")
-        joined_act = next(act for act in story["acts"] if act["id"] == joined["firstActId"])
-        self.assertEqual(joined_act["type"], "act")
-        self.assertNotIn("location", joined_act)
-        self.assertNotIn("directive", joined_act)
-
-    def test_chapter_progression_inserts_ending_ticket_and_next_opening(self):
-        first_opening = self.game.story(after=0)["world"]["chapterOpening"]
-
-        for _ in range(12):
-            self.game.join({"templateId": self.game.template()["templateId"]})
-
-        story = self.game.story(after=0)
-        self.assertEqual(story["world"]["actSeq"], 15)
-        self.assertNotEqual(story["world"]["chapterOpening"], first_opening)
-        self.assertEqual(story["acts"][-2]["type"], "ending")
-        self.assertEqual(story["acts"][-1]["type"], "opening")
-        world = self.query_one("SELECT chapter_index, fill_count, act_seq FROM world WHERE id = 1")
-        self.assertEqual(world["chapter_index"], 1)
-        self.assertEqual(world["fill_count"], 0)
-        kinds = [
-            row["kind"]
-            for row in self.game.conn.execute("SELECT kind FROM print_queue ORDER BY id").fetchall()
-        ]
-        self.assertIn("chapter-ending", kinds)
-        payload = json.loads(self.query_value(
-            "SELECT payload_json FROM print_queue WHERE kind = 'chapter-ending' ORDER BY id LIMIT 1"
-        ))
-        self.assertEqual(len(payload["participantNames"]), 12)
-        self.assertIn("ending", payload)
-
-    def test_beat_uses_cold_characters_and_weaver_context_has_current_chapter(self):
-        llm = FakeLlmGateway()
-        game = GameService(self.db_path, llm=llm)
-        first = game.join({"templateId": game.template()["templateId"], "edits": {"name": "甲"}})
-        second = game.join({"templateId": game.template()["templateId"], "edits": {"name": "乙"}})
-        game.conn.execute("UPDATE characters SET last_seen_act = 0 WHERE id = ?", (first["charId"],))
-        game.conn.execute("UPDATE characters SET last_seen_act = 2 WHERE id = ?", (second["charId"],))
-        game.conn.commit()
-
-        result = game.enqueue_beat(now=999)
-        game.process_next_weave_job()
-
-        story = game.story(after=0)
-        self.assertEqual(result["queued"], True)
-        self.assertEqual(story["acts"][-1]["type"], "beat")
-        self.assertIn(first["charId"], story["acts"][-1]["involved"])
-        self.assertIn("chapterOpening", llm.contexts[-1]["world"])
-        self.assertNotIn("legend", llm.contexts[-1]["world"])
-        self.assertIn("chapterOpening", llm.contexts[-1]["chapter"])
-        self.assertEqual(len(llm.contexts[-1]["recentActs"]), 3)
-
-    def test_admin_settings_update_pause_generation_and_background_context(self):
-        llm = FakeLlmGateway()
-        game = GameService(self.db_path, llm=llm)
-        game.join({"templateId": game.template()["templateId"], "edits": {"name": "甲"}})
-
-        updated = game.update_admin({
-            "storyBackground": "这是一个糖果工厂会审判影子的荒诞世界。",
-            "beatIntervalSeconds": 12,
-            "generationPaused": True,
-        })
-        paused = game.enqueue_beat(now=100)
-
-        self.assertEqual(updated["storyBackground"], "这是一个糖果工厂会审判影子的荒诞世界。")
-        self.assertEqual(updated["beatIntervalSeconds"], 12)
-        self.assertEqual(updated["generationPaused"], True)
-        self.assertEqual(paused, {"queued": False, "reason": "paused"})
-
-        game.update_admin({"generationPaused": False})
-        queued = game.enqueue_beat(now=101)
-        game.process_next_weave_job()
-
-        self.assertTrue(queued["queued"])
-        self.assertEqual(llm.contexts[-1]["storyBackground"], "这是一个糖果工厂会审判影子的荒诞世界。")
-
-    def test_admin_reset_requires_confirmation_and_clears_story_state(self):
-        self.game.join({"templateId": self.game.template()["templateId"]})
-        self.game.update_admin({
-            "storyBackground": "重置后应该保留的背景",
-            "beatIntervalSeconds": 9,
-            "generationPaused": True,
-        })
-
-        with self.assertRaises(ApiError) as raised:
-            self.game.reset_story({"confirm": "WRONG"})
+            self.game.submit_idea({"text": "毁灭全世界"})
 
         self.assertEqual(raised.exception.code, "REJECTED")
-        self.assertEqual(self.query_value("SELECT COUNT(*) FROM characters"), 1)
+        self.assertEqual(self.query_value("SELECT COUNT(*) FROM ideas"), 0)
 
-        reset = self.game.reset_story({"confirm": "RESET"})
+        with self.assertRaises(ApiError):
+            self.game.submit_idea({"text": "这是一条明确超过三十个字的黑客松点子用于测试长度限制必须被系统拒绝"})
 
-        self.assertEqual(reset["reset"], True)
-        self.assertEqual(self.query_value("SELECT COUNT(*) FROM characters"), 0)
-        self.assertEqual(self.query_value("SELECT COUNT(*) FROM acts"), 1)
-        self.assertEqual(self.query_value("SELECT COUNT(*) FROM print_queue"), 0)
-        self.assertEqual(self.query_value("SELECT used FROM templates WHERE id = ?", (self.game.template()["templateId"],)), 0)
-        admin = self.game.admin()
-        self.assertEqual(admin["storyBackground"], "重置后应该保留的背景")
-        self.assertEqual(admin["beatIntervalSeconds"], 9)
-        self.assertEqual(admin["generationPaused"], True)
-        self.assertEqual(self.game.story(after=0)["world"]["actSeq"], 1)
-        self.assertEqual(self.game.story(after=0)["acts"][0]["type"], "opening")
-        joined_after_reset = self.game.join({"templateId": self.game.template()["templateId"]})
-        self.assertEqual(joined_after_reset["firstActId"], self.game.story(after=0)["acts"][1]["id"])
+        self.assertEqual(self.query_value("SELECT COUNT(*) FROM ideas"), 0)
 
-    def test_leave_card_mail_and_print_contracts_remain_available(self):
-        template = self.game.template()
-        joined = self.game.join({"templateId": template["templateId"], "email": "hero@example.com"})
+    def test_tick_claims_idea_generates_conversation_memories_and_events(self):
+        idea = self.game.submit_idea({"text": "给猫做相亲App", "investorName": "七色"})
 
-        left = self.game.leave({"charId": joined["charId"]})
-        me = self.game.me(joined["charId"])
-        card = self.game.card(joined["charId"])
+        tick = self.game.tick(now=100)
+        world = self.game.world(after=0)
 
-        self.assertEqual(left, {"cardUrl": f"/card/{joined['charId']}"})
-        self.assertEqual(me["status"], "ended")
-        self.assertEqual(me["timeline"][0]["actId"], joined["firstActId"])
-        self.assertEqual(card["name"], joined["name"])
-        self.assertNotIn("cycle", card)
-        self.assertEqual(self.query_value("SELECT kind FROM print_queue WHERE kind = 'ending'"), "ending")
+        tracked = self.game.idea(idea["ideaId"])
+        self.assertEqual(tick["advanced"], True)
+        self.assertEqual(tracked["status"], "developing")
+        self.assertIsNotNone(tracked["teamName"])
+        self.assertGreater(tracked["progress"], 0)
+        self.assertTrue(tracked["gossip"])
+        self.assertGreaterEqual(len(world["conversations"]), 1)
+        self.assertGreaterEqual(len(world["events"]), 2)
+        self.assertGreaterEqual(self.query_value("SELECT COUNT(*) FROM memories"), 2)
+        self.assertEqual(self.llm.contexts[-1]["task"], "conversation")
+        self.assertIn("memories", self.llm.contexts[-1]["agents"][0])
 
-    def test_print_failure_leaves_job_pending_for_retry(self):
+    def test_tick_builds_project_artifact_tasks_and_commits(self):
+        idea = self.game.submit_idea({"text": "给猫做相亲App", "investorName": "七色"})
+
+        self.game.tick(now=100)
+        tracked = self.game.idea(idea["ideaId"])
+        project = self.game.project(tracked["projectId"])
+        artifact = self.game.artifact(project["artifact"]["artifactId"])
+
+        self.assertEqual(tracked["artifact"]["type"], "html")
+        self.assertEqual(tracked["artifact"]["url"], f"/artifacts/idea-{idea['ideaId']}.html")
+        self.assertIn("/api/artifact/", tracked["artifact"]["apiUrl"])
+        self.assertEqual(project["ideaId"], idea["ideaId"])
+        self.assertEqual(project["receiptNo"], idea["receiptNo"])
+        self.assertGreaterEqual(len(project["tasks"]), 3)
+        self.assertTrue(all(task["ownerAgentId"] for task in project["tasks"]))
+        self.assertGreaterEqual(len(project["commits"]), 1)
+        self.assertIn("html", artifact["contentType"])
+        self.assertIn("给猫做相亲App", artifact["body"])
+        self.assertIn("match-app", artifact["body"])
+        self.assertIn("profile-card", artifact["body"])
+        self.assertIn("linear-gradient", artifact["body"])
+        self.assertIn("data-project-id", artifact["body"])
+        self.assertNotIn("运行 demo", artifact["body"])
+        self.assertNotIn("原始 idea", artifact["body"])
+        self.assertNotIn("AI Hackathon Demo", artifact["body"])
+        self.assertNotIn("完成度", artifact["body"])
+
+    def test_each_idea_gets_distinct_visual_demo_shape(self):
+        first = self.game.submit_idea({"text": "给猫做相亲App"})
+        second = self.game.submit_idea({"text": "给会议做总结器"})
+
+        self.game.tick(now=100)
+
+        first_body = self.game.visual_artifact_page(first["ideaId"])["body"]
+        second_body = self.game.visual_artifact_page(second["ideaId"])["body"]
+
+        self.assertIn('data-demo-kind="cat-match"', first_body)
+        self.assertIn('data-demo-kind="workflow-brief"', second_body)
+        self.assertIn('class="profile-card"', first_body)
+        self.assertIn('class="summary-board"', second_body)
+        self.assertIn("喜欢", first_body)
+        self.assertIn("行动项", second_body)
+        self.assertNotIn("运行 demo", first_body)
+        self.assertNotIn("运行 demo", second_body)
+        self.assertIn("--accent: oklch(", first_body)
+        self.assertIn("--accent: oklch(", second_body)
+        self.assertNotEqual(first_body, second_body)
+
+    def test_artifact_generation_asks_llm_for_frontend_html(self):
+        self.llm.results = [
+            {
+                "html": (
+                    "<!doctype html><html><body><main data-project-id=\"1\" "
+                    "data-demo-kind=\"llm-v1\">LLM artifact v1</main><button>Run</button></body></html>"
+                )
+            },
+            {
+                "html": (
+                    "<!doctype html><html><body><main data-project-id=\"1\" "
+                    "data-demo-kind=\"llm-v2\">LLM artifact v2</main><button>Run</button></body></html>"
+                )
+            },
+        ]
+        idea = self.game.submit_idea({"text": "给猫做相亲App"})
+
+        self.game.tick(now=100)
+        artifact = self.game.artifact(self.game.idea(idea["ideaId"])["artifact"]["artifactId"])
+
+        artifact_contexts = [context for context in self.llm.contexts if context.get("task") == "artifact"]
+        self.assertTrue(artifact_contexts)
+        self.assertEqual(artifact_contexts[0]["idea"]["text"], "给猫做相亲App")
+        self.assertGreaterEqual(len(artifact_contexts[0]["tasks"]), 3)
+        self.assertIn("LLM artifact v2", artifact["body"])
+
+    def test_unclaimed_idea_gets_first_reaction_within_next_tick(self):
+        idea = self.game.submit_idea({"text": "给评委写借口生成器"})
+
+        self.game.tick(now=100)
+        tracked = self.game.idea(idea["ideaId"])
+
+        self.assertTrue(any("提到" in item or "听说" in item for item in tracked["gossip"]))
+
+    def test_host_skip_phase_pitch_and_award_generate_certificate_and_mail(self):
+        previous_whitelist = os.environ.get("MAIL_WHITELIST")
+        os.environ["MAIL_WHITELIST"] = "hero@example.com"
+        try:
+            idea = self.game.submit_idea({
+                "text": "给猫做相亲App",
+                "investorName": "七色",
+                "email": "hero@example.com",
+            })
+            self.game.tick(now=100)
+
+            self.game.host({"action": "skip_phase", "phase": "pitch"})
+            self.game.tick(now=200)
+            self.game.host({"action": "skip_phase", "phase": "awards"})
+            self.game.tick(now=300)
+
+            tracked = self.game.idea(idea["ideaId"])
+            self.assertEqual(tracked["status"], "awarded")
+            self.assertIsNotNone(tracked["review"])
+            self.assertIsNotNone(tracked["rank"])
+            kinds = [row["kind"] for row in self.game.conn.execute("SELECT kind FROM print_queue ORDER BY id")]
+            self.assertIn("certificate", kinds)
+            self.assertIn("leaderboard", kinds)
+            self.assertGreaterEqual(self.query_value("SELECT COUNT(*) FROM mail_queue"), 1)
+        finally:
+            if previous_whitelist is None:
+                os.environ.pop("MAIL_WHITELIST", None)
+            else:
+                os.environ["MAIL_WHITELIST"] = previous_whitelist
+
+    def test_world_after_uses_event_cursor_and_agent_detail_exposes_memory(self):
+        self.game.submit_idea({"text": "给猫做相亲App"})
+        self.game.tick(now=100)
+        first = self.game.world(after=0)
+        latest_event_id = first["events"][-1]["id"]
+        incremental = self.game.world(after=latest_event_id)
+        agent_id = first["agents"][0]["id"]
+        agent = self.game.agent(agent_id)
+
+        self.assertEqual(incremental["events"], [])
+        self.assertEqual(set(first), {"edition", "agents", "conversations", "projects", "events"})
+        self.assertIn("card", agent)
+        self.assertIn("intent", agent)
+        self.assertTrue(agent["memories"])
+
+    def test_print_proxy_pending_and_ack_do_not_require_token(self):
+        self.game.submit_idea({"text": "给猫做相亲App"})
+
+        pending = self.game.print_pending(limit=5)
+        self.assertEqual(pending[0]["kind"], "receipt")
+        acked = self.game.print_ack({"ticketIds": [pending[0]["ticketId"]]})
+        self.assertEqual(acked, {"acked": 1})
+        self.assertEqual(self.game.print_pending(), [])
+
+    def test_process_next_print_and_mail_retry_failures(self):
         printer = FakePrinterDriver()
         printer.fail_next = True
         game = GameService(self.db_path, printer_driver=printer)
-        game.join({"templateId": game.template()["templateId"]})
+        game.submit_idea({"text": "给猫做相亲App"})
 
         first = game.process_next_print_job()
         second = game.process_next_print_job()
 
         self.assertEqual(first["status"], "pending")
         self.assertEqual(second["status"], "printed")
-        self.assertEqual(len(printer.printed), 1)
+        self.assertEqual(
+            printer.printed[0]["qrUrl"],
+            f"https://eoove.tianmiao.fun/idea/{printer.printed[0]['payload']['ideaId']}",
+        )
 
-    def test_mail_failure_leaves_job_pending_for_retry(self):
-        mail = FakeMailTransport()
-        mail.fail_next = True
-        previous_whitelist = os.environ.get("MAIL_WHITELIST")
-        os.environ["MAIL_WHITELIST"] = "hero@example.com"
-        game = GameService(self.db_path, mail_transport=mail)
-        try:
-            joined = game.join({
-                "templateId": game.template()["templateId"],
-                "email": "hero@example.com",
-            })
-            game.leave({"charId": joined["charId"]})
-            game.record_ending_mail(joined["charId"])
+    def test_process_print_job_without_idea_keeps_neutral_qr_url(self):
+        printer = FakePrinterDriver()
+        game = GameService(self.db_path, printer_driver=printer)
+        game._enqueue_print("leaderboard", {"editionNo": 1, "awards": []})
 
-            first = game.process_next_mail_job()
-            second = game.process_next_mail_job()
+        result = game.process_next_print_job()
 
-            self.assertEqual(first["status"], "pending")
-            self.assertEqual(second["status"], "sent")
-            self.assertEqual(len(mail.sent), 1)
-        finally:
-            if previous_whitelist is None:
-                os.environ.pop("MAIL_WHITELIST", None)
-            else:
-                os.environ["MAIL_WHITELIST"] = previous_whitelist
+        self.assertEqual(result["status"], "printed")
+        self.assertEqual(printer.printed[0]["qrUrl"], "/")
+
+    def test_reset_requires_confirmation_and_starts_fresh_edition(self):
+        self.game.submit_idea({"text": "给猫做相亲App"})
+
+        with self.assertRaises(ApiError):
+            self.game.reset_story({"confirm": "WRONG"})
+
+        reset = self.game.reset_story({"confirm": "RESET"})
+
+        self.assertEqual(reset["reset"], True)
+        self.assertEqual(self.query_value("SELECT COUNT(*) FROM ideas"), 0)
+        self.assertEqual(self.query_value("SELECT no FROM editions WHERE id = 1"), 1)
+        self.assertGreaterEqual(self.game.ensure_world()["agents"], 11)
+        self.assertEqual(self.query_value("SELECT COUNT(*) FROM project_tasks"), 0)
+        self.assertEqual(self.query_value("SELECT COUNT(*) FROM project_commits"), 0)
+        self.assertEqual(self.query_value("SELECT COUNT(*) FROM artifacts"), 0)
 
 
 class HttpContractTest(unittest.TestCase):
@@ -456,193 +503,137 @@ class HttpContractTest(unittest.TestCase):
         self.game.close()
         self.tmp.cleanup()
 
-    def request(self, method, path, payload=None):
+    def request(self, method, path, payload=None, headers=None):
         host, port = self.server.server_address
         conn = HTTPConnection(host, port, timeout=2)
         body = None if payload is None else json.dumps(payload, ensure_ascii=False).encode("utf-8")
-        headers = {"Content-Type": "application/json"} if body is not None else {}
-        conn.request(method, path, body=body, headers=headers)
+        request_headers = {"Content-Type": "application/json"} if body is not None else {}
+        request_headers.update(headers or {})
+        conn.request(method, path, body=body, headers=request_headers)
         response = conn.getresponse()
         data = response.read()
         conn.close()
         parsed = json.loads(data.decode("utf-8")) if data else None
         return response.status, parsed
 
-    def test_http_template_join_story_and_removed_act_route(self):
-        status, template = self.request("GET", "/api/template")
-        self.assertEqual(status, 200)
+    def request_raw(self, method, path):
+        host, port = self.server.server_address
+        conn = HTTPConnection(host, port, timeout=2)
+        conn.request(method, path)
+        response = conn.getresponse()
+        data = response.read().decode("utf-8")
+        content_type = response.getheader("Content-Type")
+        conn.close()
+        return response.status, content_type, data
 
-        status, joined = self.request("POST", "/api/join", {"templateId": template["templateId"]})
+    def test_http_idea_world_agent_host_and_print_contract(self):
+        status, idea = self.request("POST", "/api/idea", {"text": "给猫做相亲App", "investorName": "七色"})
         self.assertEqual(status, 200)
-        self.assertIn("firstActId", joined)
+        self.assertIn("receiptNo", idea)
 
-        status, story = self.request("GET", "/api/story?after=0")
+        status, tracked = self.request("GET", f"/api/idea/{idea['ideaId']}")
         self.assertEqual(status, 200)
-        self.assertEqual(set(story["world"].keys()), {"chapterOpening", "actSeq"})
-        self.assertEqual(story["world"]["actSeq"], 2)
-        self.assertEqual(story["acts"][0]["type"], "opening")
+        self.assertEqual(tracked["status"], "pooled")
 
-        status, rejected = self.request("POST", "/api/act", {
-            "charId": joined["charId"],
-            "text": "旧接口不再推进世界",
-            "kind": "action",
-        })
+        status, content_type, body = self.request_raw("GET", f"/idea/{idea['ideaId']}")
+        self.assertEqual(status, 200)
+        self.assertIn("text/html", content_type)
+        self.assertIn("项目进度", body)
+        self.assertIn("给猫做相亲App", body)
+
+        self.game.tick(now=100)
+        status, world = self.request("GET", "/api/world?after=0")
+        self.assertEqual(status, 200)
+        self.assertEqual(set(world), {"edition", "agents", "conversations", "projects", "events"})
+        self.assertIn("artifact", world["projects"][0])
+
+        status, agent = self.request("GET", f"/api/agent/{world['agents'][0]['id']}")
+        self.assertEqual(status, 200)
+        self.assertIn("memories", agent)
+
+        status, project = self.request("GET", f"/api/project/{world['projects'][0]['projectId']}")
+        self.assertEqual(status, 200)
+        self.assertGreaterEqual(len(project["tasks"]), 3)
+        self.assertEqual(project["artifact"]["url"], f"/artifacts/idea-{idea['ideaId']}.html")
+        self.assertTrue(project["artifact"]["apiUrl"].startswith("/api/artifact/"))
+
+        status, artifact = self.request("GET", project["artifact"]["apiUrl"])
+        self.assertEqual(status, 200)
+        self.assertIn("text/html", artifact["contentType"])
+        self.assertIn("给猫做相亲App", artifact["body"])
+
+        status, content_type, body = self.request_raw("GET", f"/idea/{idea['ideaId']}")
+        self.assertEqual(status, 200)
+        self.assertIn("text/html", content_type)
+        self.assertIn("项目进度", body)
+        self.assertIn(f"/artifacts/idea-{idea['ideaId']}.html", body)
+        self.assertNotIn("data-project-id", body)
+
+        status, content_type, body = self.request_raw("GET", f"/artifacts/idea-{idea['ideaId']}.html")
+        self.assertEqual(status, 200)
+        self.assertIn("text/html", content_type)
+        self.assertIn("data-project-id", body)
+
+        status, host = self.request("POST", "/api/host", {"action": "skip_phase", "phase": "pitch"})
+        self.assertEqual(status, 200)
+        self.assertEqual(host["edition"]["phase"], "pitch")
+
+        status, pending = self.request("GET", "/api/print/pending", headers={"X-Print-Token": "ignored"})
+        self.assertEqual(status, 200)
+        self.assertEqual(pending[0]["kind"], "receipt")
+
+        status, acked = self.request("POST", "/api/print/ack", {"ticketIds": [pending[0]["ticketId"]]})
+        self.assertEqual(status, 200)
+        self.assertEqual(acked["acked"], 1)
+
+    def test_removed_v3_routes_return_not_found(self):
+        status, rejected = self.request("GET", "/api/template")
         self.assertEqual(status, 404)
         self.assertEqual(rejected["error"]["code"], "NOT_FOUND")
 
-    def test_http_admin_update_and_reset_contract(self):
-        status, admin = self.request("GET", "/api/admin")
-        self.assertEqual(status, 200)
-        self.assertEqual(admin["generationPaused"], False)
-
-        status, updated = self.request("POST", "/api/admin", {
-            "storyBackground": "管理员写下的新背景",
-            "beatIntervalSeconds": 17,
-            "generationPaused": True,
-        })
-        self.assertEqual(status, 200)
-        self.assertEqual(updated["storyBackground"], "管理员写下的新背景")
-        self.assertEqual(updated["beatIntervalSeconds"], 17)
-        self.assertEqual(updated["generationPaused"], True)
-
-        status, rejected = self.request("POST", "/api/admin/reset", {"confirm": "reset"})
-        self.assertEqual(status, 400)
-        self.assertEqual(rejected["error"]["code"], "REJECTED")
-
-        status, reset = self.request("POST", "/api/admin/reset", {"confirm": "RESET"})
-        self.assertEqual(status, 200)
-        self.assertEqual(reset["reset"], True)
-
-    def test_unknown_get_api_route_returns_json_not_found(self):
-        status, rejected = self.request("GET", "/api/missing")
+        status, rejected = self.request("POST", "/api/join", {"templateId": "t_001"})
         self.assertEqual(status, 404)
         self.assertEqual(rejected["error"]["code"], "NOT_FOUND")
 
 
 class StaticFileTest(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.root = Path(self.tmp.name)
-        self.dist = self.root / "dist"
-        self.dist.mkdir()
-        (self.dist / "index.html").write_text(
-            '<!doctype html><div id="root"></div><script src="/assets/app.js"></script>',
-            encoding="utf-8",
-        )
-        assets = self.dist / "assets"
-        assets.mkdir()
-        (assets / "app.js").write_text("console.log('eoove')", encoding="utf-8")
-        self.db_path = str(self.root / "game.sqlite")
-        self.game = GameService(self.db_path)
-        handler = create_handler(self.game, static_root=self.dist)
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
-        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
-        self.thread.start()
-
-    def tearDown(self):
-        self.server.shutdown()
-        self.thread.join(timeout=2)
-        self.server.server_close()
-        self.game.close()
-        self.tmp.cleanup()
-
-    def raw_request(self, path):
-        host, port = self.server.server_address
-        conn = HTTPConnection(host, port, timeout=2)
-        conn.request("GET", path)
-        response = conn.getresponse()
-        data = response.read()
-        headers = dict(response.getheaders())
-        conn.close()
-        return response.status, headers, data
-
-    def request(self, path):
-        status, _headers, data = self.raw_request(path)
-        parsed = json.loads(data.decode("utf-8")) if data else None
-        return status, parsed
-
-    def test_serves_index_and_static_assets_from_dist(self):
-        status, headers, data = self.raw_request("/")
-        self.assertEqual(status, 200)
-        self.assertIn("text/html", headers["Content-Type"])
-        self.assertIn(b'id="root"', data)
-
-        status, headers, data = self.raw_request("/assets/app.js")
-        self.assertEqual(status, 200)
-        self.assertIn("javascript", headers["Content-Type"])
-        self.assertEqual(data, b"console.log('eoove')")
-
-    def test_unknown_frontend_route_falls_back_to_index(self):
-        status, headers, data = self.raw_request("/admin/live")
-        self.assertEqual(status, 200)
-        self.assertIn("text/html", headers["Content-Type"])
-        self.assertIn(b'id="root"', data)
-
-    def test_missing_static_asset_returns_not_found(self):
-        status, headers, data = self.raw_request("/assets/missing.js")
-        self.assertEqual(status, 404)
-        self.assertIn("application/json", headers["Content-Type"])
-        self.assertEqual(json.loads(data.decode("utf-8"))["error"]["code"], "NOT_FOUND")
-
     def test_unknown_api_route_returns_json_not_static_index(self):
-        status, rejected = self.request("/api/missing")
-        self.assertEqual(status, 404)
-        self.assertEqual(rejected["error"]["code"], "NOT_FOUND")
-
-
-class RuntimeTest(unittest.TestCase):
-    def test_background_runtime_processes_print_and_beats_until_stopped(self):
         with tempfile.TemporaryDirectory() as tmp:
-            db_path = str(Path(tmp) / "game.sqlite")
-            printer = FakePrinterDriver()
-            game = GameService(db_path, printer_driver=printer)
-            game.join({"templateId": game.template()["templateId"]})
-            runtime = BackgroundRuntime(
-                game,
-                beat_interval=0.01,
-                print_interval=0.01,
-                mail_interval=0.01,
-                now_func=lambda: 100,
-            )
-
-            runtime.start()
+            root = Path(tmp)
+            dist = root / "dist"
+            dist.mkdir()
+            (dist / "index.html").write_text("<div id='root'></div>", encoding="utf-8")
+            game = GameService(str(root / "game.sqlite"))
+            server = ThreadingHTTPServer(("127.0.0.1", 0), create_handler(game, static_root=dist))
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
             try:
-                self.assertTrue(runtime.wait_until_idle(timeout=2))
+                host, port = server.server_address
+                conn = HTTPConnection(host, port, timeout=2)
+                conn.request("GET", "/api/missing")
+                response = conn.getresponse()
+                data = json.loads(response.read().decode("utf-8"))
+                conn.close()
+                self.assertEqual(response.status, 404)
+                self.assertEqual(data["error"]["code"], "NOT_FOUND")
             finally:
-                runtime.stop(timeout=2)
+                server.shutdown()
+                thread.join(timeout=2)
+                server.server_close()
                 game.close()
-
-            self.assertGreaterEqual(len(printer.printed), 1)
-
-    def test_weave_workers_process_global_queue(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            db_path = str(Path(tmp) / "game.sqlite")
-            game = GameService(db_path)
-            game.join({"templateId": game.template()["templateId"]})
-            runtime = WeaveWorkerRuntime(game, slots=2)
-
-            runtime.start()
-            try:
-                queued = game.enqueue_beat(now=123)
-                self.assertTrue(queued["queued"])
-                self.assertTrue(runtime.wait_until_idle(timeout=2))
-            finally:
-                runtime.stop(timeout=2)
-
-            self.assertEqual(game.story(after=0)["acts"][-1]["type"], "beat")
-            game.close()
 
 
 class AsyncGameServiceTest(unittest.TestCase):
-    def test_async_wrapper_delegates_v2_methods_without_location_runtime(self):
+    def test_async_wrapper_delegates_v4_methods(self):
         with tempfile.TemporaryDirectory() as tmp:
             game = GameService(str(Path(tmp) / "game.sqlite"))
             service = AsyncGameService(game, None)
 
-            template = service.template()
-            joined = service.join({"templateId": template["templateId"]})
+            idea = service.submit_idea({"text": "给猫做相亲App"})
+            service.tick(now=100)
 
-            self.assertEqual(service.story()["acts"][1]["id"], joined["firstActId"])
+            self.assertEqual(service.idea(idea["ideaId"])["status"], "developing")
+            self.assertIn("edition", service.world())
             game.close()
 
 

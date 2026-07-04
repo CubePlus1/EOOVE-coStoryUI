@@ -25,27 +25,45 @@ def create_handler(game, static_root=None):
         def do_GET(self):
             try:
                 parsed = urlparse(self.path)
-                if parsed.path == "/api/story":
+                if parsed.path == "/api/world":
                     query = parse_qs(parsed.query)
                     after = query.get("after", ["0"])[0]
-                    self._send_json(200, self.service.story(after=after))
+                    self._send_json(200, self.service.world(after=after))
                     return
-                if parsed.path == "/api/template":
-                    self._send_json(200, self.service.template())
+                if parsed.path == "/api/print/pending":
+                    query = parse_qs(parsed.query)
+                    limit = query.get("limit", ["5"])[0]
+                    self._send_json(200, self.service.print_pending(limit=limit))
                     return
                 if parsed.path == "/api/admin":
                     self._send_json(200, self.service.admin())
                     return
-                if parsed.path.startswith("/api/me/"):
-                    char_id = parsed.path.rsplit("/", 1)[-1]
-                    self._send_json(200, self.service.me(char_id))
+                if parsed.path.startswith("/api/idea/"):
+                    idea_id = parsed.path.rsplit("/", 1)[-1]
+                    self._send_json(200, self.service.idea(idea_id))
                     return
-                if parsed.path.startswith("/api/card/"):
-                    char_id = parsed.path.rsplit("/", 1)[-1]
-                    self._send_json(200, self.service.card(char_id))
+                if parsed.path.startswith("/api/project/"):
+                    project_id = parsed.path.rsplit("/", 1)[-1]
+                    self._send_json(200, self.service.project(project_id))
+                    return
+                if parsed.path.startswith("/api/artifact/"):
+                    artifact_id = parsed.path.rsplit("/", 1)[-1]
+                    self._send_json(200, self.service.artifact(artifact_id))
+                    return
+                if parsed.path.startswith("/api/agent/"):
+                    agent_id = parsed.path.rsplit("/", 1)[-1]
+                    self._send_json(200, self.service.agent(agent_id))
                     return
                 if parsed.path.startswith("/api/"):
                     raise ApiError("NOT_FOUND", "世界没有这条道路。", status=404)
+                if parsed.path.startswith("/idea/"):
+                    idea_id = parsed.path.rsplit("/", 1)[-1]
+                    self._send_html(200, self.service.idea_page(idea_id))
+                    return
+                if parsed.path.startswith("/artifacts/idea-") and parsed.path.endswith(".html"):
+                    idea_id = parsed.path.rsplit("idea-", 1)[-1].removesuffix(".html")
+                    self._send_html(200, self.service.visual_artifact_page(idea_id))
+                    return
                 if self.static_root is not None:
                     self._send_static(parsed.path)
                     return
@@ -60,11 +78,8 @@ def create_handler(game, static_root=None):
                 parsed = urlparse(self.path)
                 self._enforce_rate_limit(parsed.path)
                 payload = self._read_json()
-                if parsed.path == "/api/join":
-                    self._send_json(200, self.service.join(payload))
-                    return
-                if parsed.path == "/api/leave":
-                    self._send_json(200, self.service.leave(payload))
+                if parsed.path == "/api/idea":
+                    self._send_json(200, self.service.submit_idea(payload))
                     return
                 if parsed.path == "/api/mail/reply":
                     self._send_json(200, self.service.ingest_mail_reply(
@@ -77,6 +92,12 @@ def create_handler(game, static_root=None):
                     return
                 if parsed.path == "/api/admin/reset":
                     self._send_json(200, self.service.reset_story(payload))
+                    return
+                if parsed.path == "/api/print/ack":
+                    self._send_json(200, self.service.print_ack(payload))
+                    return
+                if parsed.path == "/api/host":
+                    self._send_json(200, self.service.host(payload))
                     return
                 raise ApiError("NOT_FOUND", "世界没有这条道路。", status=404)
             except ApiError as error:
@@ -97,7 +118,7 @@ def create_handler(game, static_root=None):
             return json.loads(raw.decode("utf-8"))
 
         def _enforce_rate_limit(self, path):
-            if path not in {"/api/join", "/api/leave", "/api/mail/reply", "/api/admin", "/api/admin/reset"}:
+            if path not in {"/api/idea", "/api/mail/reply", "/api/admin", "/api/admin/reset", "/api/print/ack", "/api/host"}:
                 return
             client = self.client_address[0] if self.client_address else "unknown"
             key = f"{client}:{path}"
@@ -114,6 +135,15 @@ def create_handler(game, static_root=None):
             self.send_response(status)
             self._cors_headers()
             self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _send_html(self, status, payload):
+            body = payload["body"].encode("utf-8")
+            self.send_response(status)
+            self._cors_headers()
+            self.send_header("Content-Type", payload["contentType"])
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
