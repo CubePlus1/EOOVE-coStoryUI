@@ -2,6 +2,13 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Lightbulb, MonitorUp, ReceiptText } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  apiIdeaToTrackedIdea,
+  apiWorldToStoryState,
+  fetchIdea,
+  fetchWorld,
+  submitIdea as submitIdeaApi,
+} from './api/hackathon';
+import {
   type IdeaStatusView,
   type MockStoryState,
   type SubmitIdeaResult,
@@ -28,22 +35,46 @@ export function App() {
   const [email, setEmail] = useState('');
   const [submitResult, setSubmitResult] = useState<Extract<SubmitIdeaResult, { accepted: true }> | null>(null);
   const [submitError, setSubmitError] = useState('');
+  const [trackedIdeaFromApi, setTrackedIdeaFromApi] = useState<IdeaStatusView | null>(null);
 
-  const trackedIdea = useMemo(() => getTrackedIdea(world, submitResult?.ideaId ?? null), [submitResult?.ideaId, world]);
+  const trackedIdea = useMemo(
+    () => trackedIdeaFromApi ?? getTrackedIdea(world, submitResult?.ideaId ?? null),
+    [submitResult?.ideaId, trackedIdeaFromApi, world],
+  );
 
   useEffect(() => {
     const interval = window.setInterval(() => {
       if (document.hidden) {
         return;
       }
-      setWorld((previous) => {
-        const next = cloneWorld(previous);
-        tickMockWorld(next, 25);
-        return next;
-      });
+      refreshWorld();
     }, 6000);
+    refreshWorld();
     return () => window.clearInterval(interval);
   }, []);
+
+  useEffect(() => {
+    if (!submitResult) {
+      return;
+    }
+    let cancelled = false;
+    async function refreshTrackedIdea() {
+      try {
+        const apiIdea = await fetchIdea(submitResult!.ideaId);
+        if (!cancelled) {
+          setTrackedIdeaFromApi(apiIdeaToTrackedIdea(apiIdea, submitResult!.text));
+        }
+      } catch {
+        setTrackedIdeaFromApi(null);
+      }
+    }
+    const interval = window.setInterval(refreshTrackedIdea, 3000);
+    refreshTrackedIdea();
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+    };
+  }, [submitResult]);
 
   useEffect(() => {
     if (phase === 'accepted' && trackedIdea?.teamName) {
@@ -62,20 +93,48 @@ export function App() {
     window.history.replaceState(null, '', window.location.pathname + window.location.search);
   }
 
-  function submitIdea() {
+  async function refreshWorld() {
+    try {
+      const apiWorld = await fetchWorld(0);
+      setWorld((previous) => apiWorldToStoryState(apiWorld, previous));
+    } catch {
+      setWorld((previous) => {
+        const next = cloneWorld(previous);
+        tickMockWorld(next, 25);
+        return next;
+      });
+    }
+  }
+
+  async function submitIdea() {
     setSubmitError('');
-    setWorld((previous) => {
-      const next = cloneWorld(previous);
-      const result = submitIdeaMockWorld(next, { text: ideaText, investorName, email });
+    try {
+      const result = await submitIdeaApi({ text: ideaText, investorName, email });
       if (!result.accepted) {
         setSubmitError(result.error.message);
         setPhase('submit');
-        return next;
+        return;
       }
       setSubmitResult(result);
       setPhase('accepted');
-      return next;
-    });
+      await refreshWorld();
+      const apiIdea = await fetchIdea(result.ideaId);
+      setTrackedIdeaFromApi(apiIdeaToTrackedIdea(apiIdea, result.text));
+    } catch {
+      setWorld((previous) => {
+        const next = cloneWorld(previous);
+        const result = submitIdeaMockWorld(next, { text: ideaText, investorName, email });
+        if (!result.accepted) {
+          setSubmitError(result.error.message);
+          setPhase('submit');
+          return next;
+        }
+        setSubmitResult(result);
+        setTrackedIdeaFromApi(null);
+        setPhase('accepted');
+        return next;
+      });
+    }
   }
 
   return (
