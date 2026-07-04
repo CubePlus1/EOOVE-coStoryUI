@@ -430,8 +430,9 @@ input:focus-visible {
   position: relative;
   width: min(74vw, 1120px);
   height: min(62vh, 650px);
-  transform: rotateX(9deg) rotateY(-4deg);
+  transform: rotateX(var(--tiltX, 8deg)) rotateY(var(--tiltY, 0deg));
   transform-style: preserve-3d;
+  transition: transform 0.25s ease-out;
 }
 
 .screen-book::before {
@@ -720,7 +721,7 @@ input:focus-visible {
   .screen-book {
     width: 96vw;
     height: 62vh;
-    transform: rotateX(6deg);
+    transform: rotateX(var(--tiltX, 6deg)) rotateY(var(--tiltY, 0deg));
   }
 
   .book-writing {

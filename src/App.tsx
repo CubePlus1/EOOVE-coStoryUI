@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { MonitorUp, ScrollText, Stamp, UserRoundPen } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
@@ -296,6 +296,7 @@ function CompanionList({ members }: { members: BatchView['members'] }) {
 
 function RepairScreen({ story }: { story: MockStoryState }) {
   const [flipped, setFlipped] = useState(0);
+  const bookRef = useRef<HTMLDivElement | null>(null);
   const ledger = getRepairLedger(story);
   const pages = useMemo(() => buildBookPages(story.stories, story.rules), [story.rules, story.stories]);
   const sheetCount = Math.ceil(pages.length / 2);
@@ -339,6 +340,15 @@ function RepairScreen({ story }: { story: MockStoryState }) {
     setFlipped(clampBookSheet(target, sheetCount));
   }
 
+  function handlePointerMove(event: React.PointerEvent<HTMLDivElement>) {
+    if (event.pointerType === 'touch' || !bookRef.current) {
+      return;
+    }
+    const tilt = screenBookTilt(event.clientX, event.clientY, window.innerWidth, window.innerHeight);
+    bookRef.current.style.setProperty('--tiltY', `${tilt.tiltY}deg`);
+    bookRef.current.style.setProperty('--tiltX', `${tilt.tiltX}deg`);
+  }
+
   return (
     <section className={`repair-screen ${ledger.isFinale ? 'finale' : ''}`}>
       <header className="screen-head">
@@ -352,6 +362,8 @@ function RepairScreen({ story }: { story: MockStoryState }) {
         <section className="screen-book-scene" aria-label="EchoLog 自动书写书籍">
           <div
             className="screen-book"
+            ref={bookRef}
+            onPointerMove={handlePointerMove}
             onWheel={(event) => {
               if (Math.abs(event.deltaY) < 12 && Math.abs(event.deltaX) < 12) {
                 return;
@@ -544,6 +556,15 @@ export function clampBookSheet(target: number, sheetCount: number): number {
 export function sheetDepth(index: number, current: number): number {
   const distance = Math.abs(index - current);
   return distance === 0 ? 0 : distance * -0.55;
+}
+
+export function screenBookTilt(clientX: number, clientY: number, width: number, height: number): { tiltX: number; tiltY: number } {
+  const nx = clientX / width - 0.5;
+  const ny = clientY / height - 0.5;
+  return {
+    tiltY: nx * 14,
+    tiltX: 8 - ny * 10,
+  };
 }
 
 function chunkText(text: string, maxChars: number): string[] {

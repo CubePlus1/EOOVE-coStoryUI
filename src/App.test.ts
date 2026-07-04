@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createMockWorld } from './mock/story';
-import { buildBookPages, clampBookSheet, sheetDepth } from './App';
+import { buildBookPages, clampBookSheet, screenBookTilt, sheetDepth } from './App';
 
 describe('screen book pagination', () => {
   it('splits repair stories into book pages that can auto flip', () => {
@@ -26,5 +26,10 @@ describe('screen book pagination', () => {
     expect(sheetDepth(3, 3)).toBe(0);
     expect(sheetDepth(2, 3)).toBe(-0.55);
     expect(sheetDepth(4, 3)).toBe(-0.55);
+  });
+
+  it('matches liunianzhi pointer tilt math', () => {
+    expect(screenBookTilt(500, 500, 1000, 1000)).toEqual({ tiltX: 8, tiltY: 0 });
+    expect(screenBookTilt(1000, 0, 1000, 1000)).toEqual({ tiltX: 13, tiltY: 7 });
   });
 });
