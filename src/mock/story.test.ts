@@ -1,29 +1,43 @@
 import { describe, expect, it } from 'vitest';
-import { createMockWorld, joinMockWorld, tickMockWorld } from './story';
+import { createMockWorld, getBatchStatus, joinMockWorld, tickMockWorld } from './story';
 
-describe('mock story engine v2 sandwich chapter model', () => {
-  it('starts from the chapter-opening contract without v1 round or clue state', () => {
-    const world = createMockWorld();
+describe('mock story engine v3 repair-zone batch model', () => {
+  it('starts from the repair ledger contract without retired v2 state', () => {
+    const story = createMockWorld();
 
-    expect(world.world).toEqual({
-      chapterOpening: expect.any(String),
-      fillCount: 3,
-      fillTarget: 12,
-      actSeq: 137,
+    expect(story.world).toEqual({
+      phase: 'running',
+      repairCount: 1,
+      finaleTarget: 10,
     });
-    expect('locations' in world).toBe(false);
-    expect('hopeHint' in world.world).toBe(false);
-    expect('legend' in world.world).toBe(false);
-    expect('clueCount' in world.world).toBe(false);
-    expect(world.acts[0].type).toBe('opening');
+    expect(story.rules.at(-1)).toMatchObject({
+      id: 1,
+      text: expect.stringContaining('临时维修区'),
+    });
+    expect(story.stories[0]).toMatchObject({
+      id: 1,
+      incident: expect.any(String),
+      rule: expect.any(String),
+      segments: expect.arrayContaining([
+        expect.objectContaining({
+          text: expect.any(String),
+          focusCharIds: expect.any(Array),
+        }),
+      ]),
+      members: expect.arrayContaining([
+        expect.objectContaining({ charId: 'c_01', type: 'human' }),
+      ]),
+    });
+    expect(Object.keys(story)).not.toContain(['a', 'c', 't', 's'].join(''));
+    expect(Object.keys(story.world)).toEqual(['phase', 'repairCount', 'finaleTarget']);
   });
 
-  it('joins from a template card and fills the current chapter middle', () => {
-    const world = createMockWorld();
+  it('joins into a gathering batch and exposes live companions before story completion', () => {
+    const story = createMockWorld();
 
-    const result = joinMockWorld(world, {
-      templateId: world.template.templateId,
-      edits: { name: '阿桥', tagSwap: '嘴硬' },
+    const result = joinMockWorld(story, {
+      templateId: story.template.templateId,
+      edits: { name: '阿桥', tagSwap: '嘴硬', quirk: '会把影子折成纸鹤' },
       email: 'hero@example.com',
     });
 
@@ -32,52 +46,70 @@ describe('mock story engine v2 sandwich chapter model', () => {
     }
 
     expect(result).toMatchObject({
+      charId: 'c_05',
+      batchId: 'b_01',
+      etaSeconds: 45,
       name: '阿桥',
-      tags: expect.arrayContaining(['嘴硬']),
-      firstActId: 140,
+      origin: expect.any(String),
+      quirk: '会把影子折成纸鹤',
     });
-    expect(world.world.fillCount).toBe(4);
-    expect(world.world.actSeq).toBe(138);
-    expect(world.acts.at(-1)).toMatchObject({
-      id: result.firstActId,
-      type: 'act',
-      involved: [result.charId],
+    const batch = getBatchStatus(story, result.batchId);
+    expect(batch).toMatchObject({
+      status: 'gathering',
+      countdown: 45,
+      members: [
+        expect.objectContaining({ charId: result.charId, name: '阿桥', type: 'human' }),
+      ],
     });
-    expect(world.acts.at(-1)).not.toHaveProperty('location');
+    expect(story.stories).toHaveLength(1);
   });
 
-  it('rejects long or sensitive edited names without consuming the template', () => {
-    const world = createMockWorld();
+  it('opens a full repair story once the batch has enough members and records a new rule', () => {
+    const story = createMockWorld();
+    const first = joinMockWorld(story, { templateId: story.template.templateId, edits: { name: '阿桥' } });
+    const second = joinMockWorld(story, { templateId: story.template.templateId, edits: { name: '小炉' } });
+    const third = joinMockWorld(story, { templateId: story.template.templateId, edits: { name: '南星' } });
 
-    const longName = joinMockWorld(world, {
-      templateId: world.template.templateId,
-      edits: { name: '名字真的超过八个字' },
-    });
-    const sensitiveName = joinMockWorld(world, {
-      templateId: world.template.templateId,
-      edits: { name: '暴力王' },
-    });
+    if (!first.accepted || !second.accepted || !third.accepted) {
+      throw new Error('Expected joins to be accepted');
+    }
 
-    expect(longName).toEqual({
-      accepted: false,
-      error: { code: 'REJECTED', message: '这个名字被世界吞掉了,换一个吧' },
+    const batch = getBatchStatus(story, first.batchId);
+    expect(batch).toMatchObject({
+      status: 'done',
+      countdown: 0,
+      storyId: 2,
     });
-    expect(sensitiveName).toEqual({
-      accepted: false,
-      error: { code: 'REJECTED', message: '这个名字被世界吞掉了,换一个吧' },
+    expect(story.world.repairCount).toBe(2);
+    expect(story.rules).toHaveLength(2);
+    expect(story.stories.at(-1)).toMatchObject({
+      id: 2,
+      members: expect.arrayContaining([
+        expect.objectContaining({ charId: first.charId, type: 'human' }),
+        expect.objectContaining({ charId: second.charId, type: 'human' }),
+        expect.objectContaining({ charId: third.charId, type: 'human' }),
+      ]),
+      personal: expect.objectContaining({
+        [first.charId]: expect.stringContaining('阿桥'),
+      }),
     });
-    expect(world.characters.some((character) => character.name === '暴力王')).toBe(false);
   });
 
-  it('inserts chapter ending and next opening when the sandwich is filled', () => {
-    const world = createMockWorld({ fillCount: 11, actSeq: 200 });
+  it('uses AI residents to finish a stale batch and eventually enters finale', () => {
+    const story = createMockWorld({ repairCount: 9, finaleTarget: 10 });
+    const joined = joinMockWorld(story, { templateId: story.template.templateId, edits: { name: '独苗' } });
 
-    tickMockWorld(world, '糖葫芦摊的风铃突然倒着响。');
+    if (!joined.accepted) {
+      throw new Error('Expected join to be accepted');
+    }
 
-    expect(world.world.fillCount).toBe(0);
-    expect(world.world.actSeq).toBe(203);
-    expect(world.acts.at(-2)?.type).toBe('ending');
-    expect(world.acts.at(-1)?.type).toBe('opening');
-    expect(world.world.chapterOpening).toContain('井底');
+    tickMockWorld(story, 50);
+
+    expect(getBatchStatus(story, joined.batchId)).toMatchObject({
+      status: 'done',
+      storyId: 2,
+    });
+    expect(story.stories.at(-1)?.members.filter((member) => member.type === 'ai')).toHaveLength(2);
+    expect(story.world).toMatchObject({ phase: 'finale', repairCount: 10 });
   });
 });

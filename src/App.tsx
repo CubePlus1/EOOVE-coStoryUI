@@ -1,55 +1,45 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpenText, ChevronLeft, ChevronRight, ScrollText, Sparkles, UserRoundPen } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { MonitorUp, ScrollText, Sparkles, Stamp, UserRoundPen } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
-  type Act,
+  type BatchView,
   type Character,
   type JoinResult,
   type MockStoryState,
+  type RepairStory,
   createMockWorld,
+  getBatchStatus,
   joinMockWorld,
   tickMockWorld,
 } from './mock/story';
+import { getRepairLedger, getWallStoryEntries } from './view-model/storyEntries';
 
-type ViewMode = 'book' | 'phone' | 'card';
-type PhonePhase = 'draw' | 'writing' | 'result';
-type Face =
-  | { type: 'plate'; title: string; sub: string; epigraph: string }
-  | { type: 'chapter'; opening: string }
-  | { type: 'template'; character: MockStoryState['template'] }
-  | { type: 'entry'; act: Act; folio: number; names: string }
-  | { type: 'cast'; characters: Character[] }
-  | { type: 'ending'; title: string; text: string }
-  | { type: 'blank' };
+type ViewMode = 'phone' | 'screen' | 'card';
+type PhonePhase = 'draw' | 'gathering' | 'story';
 
 const brandTitle = 'EchoLog';
-const brandSub = 'Every echo becomes a page';
+const brandSub = 'Cosmic Repair Log';
 
 export function App() {
-  const [view, setView] = useState<ViewMode>(() => {
-    const viewParam = new URLSearchParams(window.location.search).get('view');
-    return viewParam === 'phone' || viewParam === 'card' || viewParam === 'book' || viewParam === 'wall' ? (viewParam === 'wall' ? 'book' : viewParam) : 'book';
-  });
+  const [view, setView] = useState<ViewMode>(() => initialViewMode());
   const [story, setStory] = useState<MockStoryState>(() => createMockWorld());
-  const [opened, setOpened] = useState(false);
-  const [flipped, setFlipped] = useState(0);
   const [phase, setPhase] = useState<PhonePhase>('draw');
   const [nameEdit, setNameEdit] = useState('');
   const [selectedTag, setSelectedTag] = useState('');
+  const [quirkEdit, setQuirkEdit] = useState('');
   const [email, setEmail] = useState('');
   const [joinResult, setJoinResult] = useState<Extract<JoinResult, { accepted: true }> | null>(null);
   const [joinError, setJoinError] = useState('');
-  const [featureAct, setFeatureAct] = useState<Act | null>(null);
-  const dragStartX = useRef<number | null>(null);
-  const bookRef = useRef<HTMLDivElement | null>(null);
-  const dustRef = useRef<HTMLCanvasElement | null>(null);
 
-  const faces = useMemo(() => buildFaces(story), [story]);
-  const sheetCount = faces.length / 2;
-  const currentFace = flipped * 2;
-  const activeSection = activeTimelineIndex(faces, currentFace);
+  const ledger = useMemo(() => getRepairLedger(story), [story]);
+  const batch = useMemo(() => (
+    joinResult ? getBatchStatus(story, joinResult.batchId) : null
+  ), [joinResult, story]);
   const joinedCharacter = joinResult
     ? story.characters.find((character) => character.charId === joinResult.charId) ?? null
+    : null;
+  const joinedStory = batch?.storyId
+    ? story.stories.find((item) => item.id === batch.storyId) ?? null
     : null;
 
   useEffect(() => {
@@ -59,417 +49,152 @@ export function App() {
       }
       setStory((previous) => {
         const next = cloneStory(previous);
-        tickMockWorld(next);
+        tickMockWorld(next, 6);
         return next;
       });
-    }, 6500);
+    }, 6000);
     return () => window.clearInterval(interval);
   }, []);
 
   useEffect(() => {
-    setFlipped((value) => Math.min(value, sheetCount));
-  }, [sheetCount]);
-
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (view !== 'book' || !opened) {
-        return;
-      }
-      if (event.key === 'ArrowRight' || event.key === ' ' || event.key === 'PageDown') {
-        event.preventDefault();
-        flipTo(flipped + 1);
-      }
-      if (event.key === 'ArrowLeft' || event.key === 'PageUp') {
-        event.preventDefault();
-        flipTo(flipped - 1);
-      }
-      if (event.key === 'Home') {
-        flipTo(0);
-      }
-      if (event.key === 'End') {
-        flipTo(sheetCount);
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [flipped, opened, sheetCount, view]);
-
-  useEffect(() => {
-    setupDust(dustRef.current);
-  }, []);
+    if (phase === 'gathering' && batch?.status === 'done') {
+      setPhase('story');
+    }
+  }, [batch?.status, phase]);
 
   function switchView(nextView: ViewMode) {
     setView(nextView);
-    const url = new URL(window.location.href);
-    url.searchParams.set('view', nextView);
-    window.history.replaceState(null, '', url);
-  }
-
-  function flipTo(target: number) {
-    setFlipped(Math.max(0, Math.min(sheetCount, target)));
-  }
-
-  function openBook() {
-    setOpened(true);
-    window.setTimeout(() => flipTo(1), 550);
+    if (nextView === 'screen') {
+      window.location.hash = '#/screen';
+      window.localStorage.setItem('echolog_view', 'screen');
+      return;
+    }
+    window.localStorage.setItem('echolog_view', nextView);
+    window.history.replaceState(null, '', window.location.pathname + window.location.search);
   }
 
   function submitJoin() {
     setJoinError('');
-    setPhase('writing');
-    window.setTimeout(() => {
-      setStory((previous) => {
-        const next = cloneStory(previous);
-        const result = joinMockWorld(next, {
-          templateId: next.template.templateId,
-          edits: { name: nameEdit, tagSwap: selectedTag },
-          email,
-        });
-        if (!result.accepted) {
-          setJoinError(result.error.message);
-          setPhase('draw');
-          return next;
-        }
-        setJoinResult(result);
-        setFeatureAct(next.acts.find((act) => act.id === result.firstActId) ?? null);
-        setPhase('result');
-        setOpened(true);
-        setFlipped(Math.max(2, Math.ceil((next.acts.length + 2) / 2)));
-        return next;
+    setStory((previous) => {
+      const next = cloneStory(previous);
+      const result = joinMockWorld(next, {
+        templateId: next.template.templateId,
+        edits: { name: nameEdit, tagSwap: selectedTag, quirk: quirkEdit },
+        email,
       });
-    }, 850);
-  }
-
-  function handlePointerMove(event: React.PointerEvent<HTMLDivElement>) {
-    if (event.pointerType === 'touch' || !bookRef.current) {
-      return;
-    }
-    const nx = event.clientX / window.innerWidth - 0.5;
-    const ny = event.clientY / window.innerHeight - 0.5;
-    bookRef.current.style.setProperty('--tiltY', `${nx * 14}deg`);
-    bookRef.current.style.setProperty('--tiltX', `${8 - ny * 10}deg`);
-  }
-
-  function handleWheel(event: React.WheelEvent<HTMLElement>) {
-    if (Math.abs(event.deltaY) < 12 && Math.abs(event.deltaX) < 12) {
-      return;
-    }
-    event.deltaY > 0 || event.deltaX > 0 ? flipTo(flipped + 1) : flipTo(flipped - 1);
-  }
-
-  function handlePointerUp(event: React.PointerEvent<HTMLElement>) {
-    if (dragStartX.current === null) {
-      return;
-    }
-    const delta = event.clientX - dragStartX.current;
-    dragStartX.current = null;
-    if (Math.abs(delta) < 50) {
-      return;
-    }
-    delta < 0 ? flipTo(flipped + 1) : flipTo(flipped - 1);
+      if (!result.accepted) {
+        setJoinError(result.error.message);
+        setPhase('draw');
+        return next;
+      }
+      setJoinResult(result);
+      setPhase('gathering');
+      return next;
+    });
   }
 
   return (
-    <main className="liunianzhi-shell">
-      <canvas id="dust" ref={dustRef} aria-hidden="true" />
+    <main className="echolog-shell">
       <ModeSwitch view={view} onSwitch={switchView} />
-
-      <AnimatePresence>
-        {view === 'book' && !opened && (
-          <motion.section className="prologue" key="prologue" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-            <div className="prologue-inner">
-              <h1 className="prologue-title">{brandTitle}</h1>
-              <p className="prologue-sub">{brandSub}</p>
-              <p className="prologue-epigraph">同一个谜题,被所有角色翻成不同的回声。</p>
-              <button className="open-book" type="button" onClick={openBook}>
-                <span className="open-book-seal">启</span>
-                <span className="open-book-text">打开 EchoLog</span>
-              </button>
-            </div>
-          </motion.section>
-        )}
-      </AnimatePresence>
-
-      {view === 'book' && opened && (
-        <section className="stage">
-          <header className="stage-head">
-            <div className="stage-brand">
-              <span className="stage-seal">E</span>
-              <div>
-                <h2>{brandTitle}</h2>
-                <p>本篇: {story.world.chapterOpening}</p>
-              </div>
-            </div>
-            <div className="stage-meta">
-              <span>EchoLog live</span>
-              <span className="live-dot" title="EchoLog live" />
-            </div>
-          </header>
-
-          <section
-            className="book-scene"
-            aria-label="EchoLog 3D book"
-            onPointerMove={handlePointerMove}
-            onPointerDown={(event) => {
-              dragStartX.current = event.clientX;
-            }}
-            onPointerUp={handlePointerUp}
-            onWheel={handleWheel}
-          >
-            <div className="book" ref={bookRef}>
-              <div className="book-spine" aria-hidden="true" />
-              <div className="book-edge-left" aria-hidden="true" />
-              <div className="book-edge-right" aria-hidden="true" />
-              <div className="pages">
-                {Array.from({ length: sheetCount }, (_, index) => (
-                  <Sheet
-                    back={faces[index * 2 + 1]}
-                    flipped={index < flipped}
-                    front={faces[index * 2]}
-                    index={index}
-                    key={index}
-                    total={sheetCount}
-                  />
-                ))}
-              </div>
-            </div>
-          </section>
-
-          <BookControls
-            activeIndex={activeSection}
-            faces={faces}
-            flipped={flipped}
-            onFlip={flipTo}
-            sheetCount={sheetCount}
-          />
-        </section>
-      )}
-
       {view === 'phone' && (
-        <PhoneJoin
+        <PhoneFlow
+          batch={batch}
           email={email}
           error={joinError}
-          featureAct={featureAct}
+          joinedStory={joinedStory}
+          ledger={ledger}
           nameEdit={nameEdit}
           phase={phase}
+          quirkEdit={quirkEdit}
           selectedTag={selectedTag}
           story={story}
           onEmailChange={setEmail}
           onNameChange={setNameEdit}
-          onOpenBook={() => switchView('book')}
+          onQuirkChange={setQuirkEdit}
+          onScreen={() => switchView('screen')}
           onSubmit={submitJoin}
           onTagChange={setSelectedTag}
         />
       )}
-
-      {view === 'card' && (
-        <EndingCard character={joinedCharacter} />
-      )}
+      {view === 'screen' && <RepairScreen story={story} />}
+      {view === 'card' && <FinaleCard character={joinedCharacter} story={story} />}
     </main>
   );
+}
+
+function initialViewMode(): ViewMode {
+  if (window.location.hash === '#/screen') {
+    return 'screen';
+  }
+  const stored = window.localStorage.getItem('echolog_view');
+  return stored === 'screen' || stored === 'card' ? stored : 'phone';
 }
 
 function ModeSwitch({ onSwitch, view }: { onSwitch: (view: ViewMode) => void; view: ViewMode }) {
   return (
     <nav className="mode-switch" aria-label="展示模式">
-      <button className={view === 'book' ? 'active' : ''} type="button" onClick={() => onSwitch('book')}>
-        <BookOpenText size={17} />
-        卷册
-      </button>
       <button className={view === 'phone' ? 'active' : ''} type="button" onClick={() => onSwitch('phone')}>
         <UserRoundPen size={17} />
-        H5
+        抽卡
+      </button>
+      <button className={view === 'screen' ? 'active' : ''} type="button" onClick={() => onSwitch('screen')}>
+        <MonitorUp size={17} />
+        大屏
       </button>
       <button className={view === 'card' ? 'active' : ''} type="button" onClick={() => onSwitch('card')}>
         <ScrollText size={17} />
-        结局卡
+        终幕票
       </button>
     </nav>
   );
 }
 
-function Sheet({ back, flipped, front, index, total }: {
-  back: Face;
-  flipped: boolean;
-  front: Face;
-  index: number;
-  total: number;
-}) {
-  const depth = flipped ? total - index : index;
-  const zIndex = flipped ? index + 1 : total - index;
-  return (
-    <div
-      className={`sheet ${flipped ? 'flipped' : ''}`}
-      style={{ zIndex, '--sheet-depth': `${depth * -0.55}px` } as React.CSSProperties}
-    >
-      <div className="leaf front">
-        <FaceContent face={front} />
-      </div>
-      <div className="leaf back">
-        <FaceContent face={back} />
-      </div>
-    </div>
-  );
-}
-
-function FaceContent({ face }: { face: Face }) {
-  if (face.type === 'blank') {
-    return <div className="leaf-inner" />;
-  }
-  if (face.type === 'plate') {
-    return (
-      <div className="leaf-inner plate">
-        <div className="plate-title">{face.title}</div>
-        <div className="era-orn" />
-        <div className="plate-sub">{face.sub}</div>
-        <p className="plate-epigraph">{face.epigraph}</p>
-      </div>
-    );
-  }
-  if (face.type === 'chapter') {
-    return (
-      <div className="leaf-inner era-cover">
-        <div className="era-year">本篇开头</div>
-        <div className="era-name">{face.opening}</div>
-        <div className="era-orn" />
-        <div className="era-count">EchoLog Chapter Opening</div>
-      </div>
-    );
-  }
-  if (face.type === 'template') {
-    return (
-      <div className="leaf-inner entry-page">
-        <div className="entry-date">随机角色卡</div>
-        <h3 className="entry-title">{face.character.name}</h3>
-        <div className="entry-rule" />
-        <div className="entry-text">
-          {face.character.profile}
-          <br />
-          <br />
-          标签: {face.character.tags.join(' / ')}
-        </div>
-        <div className="entry-foot">
-          <span className="mood-seal">卡</span>
-          <span className="folio">EchoLog Template</span>
-        </div>
-      </div>
-    );
-  }
-  if (face.type === 'cast') {
-    return (
-      <div className="leaf-inner cast-page">
-        <div className="entry-date">角色墙</div>
-        <h3 className="entry-title">仍在场的人</h3>
-        <div className="cast-list">
-          {face.characters.map((character) => (
-            <article key={character.charId}>
-              <strong>{character.name}</strong>
-              <span>{character.tags.slice(0, 3).join(' / ')}</span>
-            </article>
-          ))}
-        </div>
-      </div>
-    );
-  }
-  if (face.type === 'ending') {
-    return (
-      <div className="leaf-inner plate">
-        <div className="plate-title">{face.title}</div>
-        <div className="era-orn" />
-        <p className="plate-epigraph">{face.text}</p>
-      </div>
-    );
-  }
-  return (
-    <div className={`leaf-inner entry-page ${face.act.type}`}>
-      <div className="entry-date">{labelForActType(face.act.type)}</div>
-      <h3 className="entry-title">{face.act.chronicle}</h3>
-      <div className="entry-rule" />
-      <div className="entry-text">{face.act.narrative}</div>
-      <div className="entry-foot">
-        <span className="mood-seal">{sealFor(face.act.type)}</span>
-        <span className="folio">第 {face.folio} 页 · {face.names}</span>
-      </div>
-    </div>
-  );
-}
-
-function BookControls({ activeIndex, faces, flipped, onFlip, sheetCount }: {
-  activeIndex: number;
-  faces: Face[];
-  flipped: number;
-  onFlip: (target: number) => void;
-  sheetCount: number;
-}) {
-  const nodes = timelineNodes(faces);
-  return (
-    <>
-      <div className="controls">
-        <button className="nav-btn" disabled={flipped === 0} type="button" onClick={() => onFlip(flipped - 1)}>
-          <ChevronLeft size={16} />
-          前页
-        </button>
-        <div className="timeline" role="tablist" aria-label="EchoLog sections">
-          {nodes.map((node, index) => (
-            <button
-              className={`tl-node ${index === activeIndex ? 'active' : ''}`}
-              key={node.label}
-              type="button"
-              onClick={() => onFlip(Math.floor(node.faceIndex / 2) + (node.faceIndex % 2))}
-            >
-              {node.label}
-            </button>
-          ))}
-        </div>
-        <button className="nav-btn" disabled={flipped === sheetCount} type="button" onClick={() => onFlip(flipped + 1)}>
-          后页
-          <ChevronRight size={16} />
-        </button>
-      </div>
-      <footer className="stage-foot">
-        <span>← → 翻页 · 拖动或滚轮亦可 · 移动鼠标可环视</span>
-      </footer>
-    </>
-  );
-}
-
-function PhoneJoin({
+function PhoneFlow({
+  batch,
   email,
   error,
-  featureAct,
+  joinedStory,
+  ledger,
   nameEdit,
   phase,
+  quirkEdit,
   selectedTag,
   story,
   onEmailChange,
   onNameChange,
-  onOpenBook,
+  onQuirkChange,
+  onScreen,
   onSubmit,
   onTagChange,
 }: {
+  batch: BatchView | null;
   email: string;
   error: string;
-  featureAct: Act | null;
+  joinedStory: RepairStory | null;
+  ledger: ReturnType<typeof getRepairLedger>;
   nameEdit: string;
   phase: PhonePhase;
+  quirkEdit: string;
   selectedTag: string;
   story: MockStoryState;
   onEmailChange: (value: string) => void;
   onNameChange: (value: string) => void;
-  onOpenBook: () => void;
+  onQuirkChange: (value: string) => void;
+  onScreen: () => void;
   onSubmit: () => void;
   onTagChange: (value: string) => void;
 }) {
+  const template = story.template;
   return (
     <section className="phone-stage">
       <AnimatePresence mode="wait">
         {phase === 'draw' && (
-          <motion.div className="phone-scroll" key="draw" {...pageMotion}>
-            <p className="entry-date">EchoLog Draw</p>
-            <h1>{nameEdit || story.template.name}</h1>
-            <p>{story.template.profile}</p>
+          <motion.div className="phone-scroll draw-card" key="draw" {...pageMotion}>
+            <div className="phone-kicker">{brandTitle} · 宇宙临时维修区</div>
+            <h1>{nameEdit || template.name}</h1>
+            <p>{template.origin} / {template.profile}</p>
             <div className="tag-row">
-              {(selectedTag ? [selectedTag, ...story.template.tags.filter((tag) => tag !== selectedTag).slice(0, 2)] : story.template.tags).map((tag) => (
+              {(selectedTag ? [selectedTag, ...template.tags.filter((tag) => tag !== selectedTag).slice(0, 2)] : template.tags).map((tag) => (
                 <span key={tag}>{tag}</span>
               ))}
             </div>
@@ -477,8 +202,12 @@ function PhoneJoin({
               改名
               <input maxLength={8} value={nameEdit} onChange={(event) => onNameChange(event.target.value)} placeholder="8字以内" />
             </label>
+            <label>
+              怪癖
+              <input maxLength={18} value={quirkEdit} onChange={(event) => onQuirkChange(event.target.value)} placeholder={template.quirk} />
+            </label>
             <div className="tag-picker" aria-label="换性格标签">
-              {story.template.tagOptions.map((tag) => (
+              {template.tagOptions.map((tag) => (
                 <button className={selectedTag === tag ? 'active' : ''} key={tag} type="button" onClick={() => onTagChange(tag)}>
                   {tag}
                 </button>
@@ -488,25 +217,44 @@ function PhoneJoin({
               邮箱
               <input value={email} onChange={(event) => onEmailChange(event.target.value)} placeholder="可选" />
             </label>
+            <RepairTicker ledger={ledger} />
             {error && <p className="form-error">{error}</p>}
             <button className="open-book inline" type="button" onClick={onSubmit}>
               <span className="open-book-seal">入</span>
-              <span className="open-book-text">进入 EchoLog</span>
+              <span className="open-book-text">进入维修区</span>
+            </button>
+            <button className="screen-hint" type="button" onClick={onScreen}>
+              展示大屏? 点此进入
             </button>
           </motion.div>
         )}
-        {phase === 'writing' && (
-          <motion.div className="phone-scroll waiting" key="writing" {...pageMotion}>
-            <Sparkles size={42} />
-            <h1>EchoLog 正在把你写进去...</h1>
+        {phase === 'gathering' && (
+          <motion.div className="phone-scroll gathering-card" key="gathering" {...pageMotion}>
+            <div className="phone-kicker">集结窗口</div>
+            <h1>{batch?.countdown ?? 45}s</h1>
+            <p>维修区正在等同行者到齐。未满员时,AI 居民会准点补位。</p>
+            <CompanionList members={batch?.members ?? []} />
+            <div className="gold-thread" aria-hidden="true" />
           </motion.div>
         )}
-        {phase === 'result' && (
-          <motion.div className="phone-scroll result" key="result" {...pageMotion}>
-            <p className="entry-date">First Echo</p>
-            <h1>你已入页</h1>
-            <p>{featureAct?.narrative ?? '第一幕正在显影。'}</p>
-            <button className="nav-btn strong" type="button" onClick={onOpenBook}>打开卷册</button>
+        {phase === 'story' && (
+          <motion.div className="phone-scroll story-card" key="story" {...pageMotion}>
+            <div className="phone-kicker">修复报告</div>
+            <h1>{joinedStory?.incident ?? '故事正在补写'}</h1>
+            <div className="story-segments">
+              {(joinedStory?.segments ?? []).map((segment) => (
+                <p className={segment.focusCharIds.some((charId) => batch?.members.some((member) => member.charId === charId && member.type === 'human')) ? 'highlight' : ''} key={segment.text}>
+                  {segment.text}
+                </p>
+              ))}
+            </div>
+            <div className="rule-card">
+              <span>新宇宙规则</span>
+              <strong>{joinedStory?.rule ?? ledger.latestRule}</strong>
+            </div>
+            <button className="nav-btn strong" type="button" onClick={onScreen}>
+              看大屏找你的印章
+            </button>
           </motion.div>
         )}
       </AnimatePresence>
@@ -514,147 +262,104 @@ function PhoneJoin({
   );
 }
 
-function EndingCard({ character }: { character: Character | null }) {
+function RepairTicker({ ledger }: { ledger: ReturnType<typeof getRepairLedger> }) {
   return (
-    <section className="ending-scene">
-      <article className="ending-card">
-        <span className="stage-seal">E</span>
-        <p className="entry-date">EchoLog Ending</p>
-        <h1>{character?.name ?? '煎饼侠·王'}</h1>
-        <p>你把篇章终章票塞进钟楼门缝。后来的人说,每当谜题跑偏,门缝里都会飘出一股刚出锅的葱香。</p>
-        <div className="qr-mark">EchoLog</div>
-      </article>
+    <div className="repair-ticker">
+      <span>已修复 {ledger.repaired} / {ledger.total} 处</span>
+      <strong>{ledger.latestRule}</strong>
+    </div>
+  );
+}
+
+function CompanionList({ members }: { members: BatchView['members'] }) {
+  return (
+    <div className="companion-list">
+      {members.map((member) => (
+        <article key={member.charId}>
+          <span className="stamp-mini">{member.name.slice(0, 1)}</span>
+          <div>
+            <strong>{member.name}</strong>
+            <p>{member.origin} · {member.type === 'human' ? '真人' : 'AI居民'}</p>
+          </div>
+        </article>
+      ))}
+    </div>
+  );
+}
+
+function RepairScreen({ story }: { story: MockStoryState }) {
+  const ledger = getRepairLedger(story);
+  const entries = getWallStoryEntries(story, 10);
+  const active = entries.at(-1);
+  const cracks = Array.from({ length: ledger.total }, (_, index) => index < ledger.repaired);
+  return (
+    <section className={`repair-screen ${ledger.isFinale ? 'finale' : ''}`}>
+      <header className="screen-head">
+        <div>
+          <p>{brandSub}</p>
+          <h1>{ledger.isFinale ? '终幕修复完成' : '宇宙临时维修区'}</h1>
+        </div>
+        <RepairTicker ledger={ledger} />
+      </header>
+      <div className="scroll-stage">
+        <div className="ancient-scroll">
+          <div className="crack-map" aria-hidden="true">
+            {cracks.map((done, index) => (
+              <span className={done ? 'mended' : ''} key={index} style={{ '--crack-index': index } as React.CSSProperties} />
+            ))}
+          </div>
+          <motion.article className="repair-report" key={active?.id} initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }}>
+            <div className="report-label">修复报告 {active?.id ?? 0}</div>
+            <h2>{active?.incident}</h2>
+            <div className="ink-lines">
+              {active?.segments.map((segment) => (
+                <p key={segment.text}>{segment.text}</p>
+              ))}
+            </div>
+            <div className="screen-rule">
+              <Sparkles size={18} />
+              {active?.rule}
+            </div>
+          </motion.article>
+          <div className="stamp-field">
+            {active?.members.map((member) => (
+              <span className={member.type === 'human' ? 'human' : ''} key={member.charId}>
+                {member.name.slice(0, 2)}
+              </span>
+            ))}
+          </div>
+        </div>
+        <aside className="rule-ledger">
+          <div className="ledger-title">朱批规则账本</div>
+          {ledger.rules.map((rule) => (
+            <p key={rule.id}>{rule.text}</p>
+          ))}
+        </aside>
+      </div>
+      <footer className="screen-foot">
+        <span>金线沿裂纹游走 · 分段补写 · 印章落款</span>
+      </footer>
     </section>
   );
 }
 
-function buildFaces(story: MockStoryState): Face[] {
-  const characterName = (charId: string) => story.characters.find((character) => character.charId === charId)?.name ?? charId;
-  const faces: Face[] = [
-    {
-      type: 'plate',
-      title: brandTitle,
-      sub: brandSub,
-      epigraph: '开放世界不会结算。\n它只把每一次撞见,\n折成下一页回声。',
-    },
-    {
-      type: 'chapter',
-      opening: story.world.chapterOpening,
-    },
-    { type: 'template', character: story.template },
-  ];
-
-  story.acts.slice(-10).forEach((act, index) => {
-    faces.push({
-      type: 'entry',
-      act,
-      folio: index + 1,
-      names: act.involved.map(characterName).join('、') || 'EchoLog',
-    });
-  });
-  faces.push({ type: 'cast', characters: story.characters });
-  faces.push({
-    type: 'ending',
-    title: '未完',
-    text: '掩卷之后,请回到下一次回声里。',
-  });
-  if (faces.length % 2 !== 0) {
-    faces.push({ type: 'blank' });
-  }
-  return faces;
-}
-
-function timelineNodes(faces: Face[]): Array<{ label: string; faceIndex: number }> {
-  const nodes = [
-    { label: '封面', faceIndex: 0 },
-    { label: '本篇', faceIndex: 1 },
-    { label: '抽卡', faceIndex: 2 },
-  ];
-  const firstEntry = faces.findIndex((face) => face.type === 'entry');
-  const cast = faces.findIndex((face) => face.type === 'cast');
-  if (firstEntry >= 0) {
-    nodes.push({ label: '事件流', faceIndex: firstEntry });
-  }
-  if (cast >= 0) {
-    nodes.push({ label: '角色', faceIndex: cast });
-  }
-  return nodes;
-}
-
-function activeTimelineIndex(faces: Face[], currentFace: number): number {
-  let active = 0;
-  timelineNodes(faces).forEach((node, index) => {
-    if (node.faceIndex <= currentFace) {
-      active = index;
-    }
-  });
-  return active;
-}
-
-function setupDust(canvas: HTMLCanvasElement | null): void {
-  if (!canvas || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    return;
-  }
-  const context = canvas.getContext('2d');
-  if (!context) {
-    return;
-  }
-  let particles: Array<{ x: number; y: number; r: number; vx: number; vy: number; a: number; tw: number }> = [];
-  let width = 0;
-  let height = 0;
-  const resize = () => {
-    width = canvas.width = window.innerWidth * window.devicePixelRatio;
-    height = canvas.height = window.innerHeight * window.devicePixelRatio;
-    const count = Math.min(90, Math.floor((window.innerWidth * window.innerHeight) / 16000));
-    particles = Array.from({ length: count }, () => ({
-      x: Math.random() * width,
-      y: Math.random() * height,
-      r: (Math.random() * 1.6 + 0.4) * window.devicePixelRatio,
-      vx: (Math.random() - 0.5) * 0.12 * window.devicePixelRatio,
-      vy: (-Math.random() * 0.18 - 0.03) * window.devicePixelRatio,
-      a: Math.random() * 0.5 + 0.1,
-      tw: Math.random() * Math.PI * 2,
-    }));
-  };
-  const tick = () => {
-    context.clearRect(0, 0, width, height);
-    for (const particle of particles) {
-      particle.x += particle.vx;
-      particle.y += particle.vy;
-      particle.tw += 0.015;
-      if (particle.y < -10 || particle.x < -10 || particle.x > width + 10) {
-        particle.x = Math.random() * width;
-        particle.y = height + 10;
-      }
-      const alpha = particle.a * (0.6 + 0.4 * Math.sin(particle.tw));
-      context.beginPath();
-      context.arc(particle.x, particle.y, particle.r, 0, Math.PI * 2);
-      context.fillStyle = `rgba(214, 190, 140, ${alpha.toFixed(3)})`;
-      context.fill();
-    }
-    window.requestAnimationFrame(tick);
-  };
-  resize();
-  window.addEventListener('resize', resize);
-  tick();
-}
-
-function sealFor(type: Act['type']): string {
-  return {
-    opening: '启',
-    act: '记',
-    beat: '节',
-    ending: '终',
-  }[type];
-}
-
-function labelForActType(type: Act['type']): string {
-  return {
-    opening: '本篇开头',
-    act: '撞见幕',
-    beat: '节拍幕',
-    ending: '本篇完',
-  }[type];
+function FinaleCard({ character, story }: { character: Character | null; story: MockStoryState }) {
+  const ledger = getRepairLedger(story);
+  return (
+    <section className="ending-scene">
+      <article className="ending-card">
+        <span className="stage-seal">E</span>
+        <p className="phone-kicker">EchoLog Finale Ticket</p>
+        <h1>{character?.name ?? '维修区访客'}</h1>
+        <p>你参与的修复被写入卷尾。所有规则互相作证:宇宙故障由到场者共同造成,也由共同创作完成修复。</p>
+        <div className="rule-card">
+          <span>当前进度</span>
+          <strong>{ledger.repaired} / {ledger.total}</strong>
+        </div>
+        <div className="qr-mark"><Stamp size={26} /> EchoLog</div>
+      </article>
+    </section>
+  );
 }
 
 function cloneStory(story: MockStoryState): MockStoryState {
@@ -666,8 +371,15 @@ function cloneStory(story: MockStoryState): MockStoryState {
       tags: [...story.template.tags],
       tagOptions: [...story.template.tagOptions],
     },
-    acts: story.acts.map((act) => ({ ...act, involved: [...act.involved] })),
     characters: story.characters.map((character) => ({ ...character, tags: [...character.tags] })),
+    rules: story.rules.map((rule) => ({ ...rule })),
+    stories: story.stories.map((entry) => ({
+      ...entry,
+      members: entry.members.map((member) => ({ ...member })),
+      segments: entry.segments.map((segment) => ({ ...segment, focusCharIds: [...segment.focusCharIds] })),
+      personal: { ...entry.personal },
+    })),
+    batches: story.batches.map((batch) => ({ ...batch, members: [...batch.members] })),
   };
 }
 

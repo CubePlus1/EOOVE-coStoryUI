@@ -1,31 +1,39 @@
-import type { Act, MockStoryState } from '../mock/story';
+import type { MockStoryState, RepairRule, RepairStory, StoryMember, StorySegment } from '../mock/story';
 
 export interface StoryEntry {
   id: number;
   title: string;
-  text: string;
-  chronicle: string;
-  type: Act['type'];
-  involved: string[];
+  incident: string;
+  rule: string;
+  segments: StorySegment[];
+  members: StoryMember[];
 }
 
-export function toStoryEntry(act: Act): StoryEntry {
+export interface RepairLedger {
+  repaired: number;
+  total: number;
+  latestRule?: string;
+  rules: RepairRule[];
+  isFinale: boolean;
+}
+
+export function toStoryEntry(story: RepairStory): StoryEntry {
   return {
-    id: act.id,
-    title: `篇章 ${act.seq}`,
-    text: act.narrative,
-    chronicle: act.chronicle,
-    type: act.type,
-    involved: act.involved,
+    id: story.id,
+    title: `修复报告 ${story.id}`,
+    incident: story.incident,
+    rule: story.rule,
+    segments: story.segments,
+    members: story.members,
   };
 }
 
 export function getStoryFlowEntries(story: MockStoryState, limit = 8): StoryEntry[] {
-  return story.acts.slice(-limit).map(toStoryEntry);
+  return story.stories.slice(-limit).map(toStoryEntry);
 }
 
 export function getWallStoryEntries(story: MockStoryState, limit = 5): StoryEntry[] {
-  return story.acts.slice(-limit).map(toStoryEntry);
+  return getStoryFlowEntries(story, limit);
 }
 
 export function getPersonalStoryEntries(
@@ -33,8 +41,18 @@ export function getPersonalStoryEntries(
   charId: string,
   limit = 6,
 ): StoryEntry[] {
-  return story.acts
-    .filter((act) => act.involved.includes(charId))
+  return story.stories
+    .filter((entry) => entry.members.some((member) => member.charId === charId))
     .slice(-limit)
     .map(toStoryEntry);
+}
+
+export function getRepairLedger(story: MockStoryState): RepairLedger {
+  return {
+    repaired: story.world.repairCount,
+    total: story.world.finaleTarget,
+    latestRule: story.rules.at(-1)?.text,
+    rules: story.rules,
+    isFinale: story.world.phase === 'finale',
+  };
 }

@@ -1,48 +1,92 @@
-export type ActType = 'opening' | 'act' | 'beat' | 'ending';
+export type WorldPhase = 'running' | 'finale';
+export type BatchStatus = 'gathering' | 'weaving' | 'done';
+export type CharacterType = 'human' | 'ai';
 
 export interface WorldState {
-  chapterOpening: string;
-  fillCount: number;
-  fillTarget: number;
-  actSeq: number;
+  phase: WorldPhase;
+  repairCount: number;
+  finaleTarget: number;
 }
 
 export interface TemplateCard {
   templateId: string;
   name: string;
+  origin: string;
   profile: string;
+  quirk: string;
   tags: string[];
   tagOptions: string[];
-}
-
-export interface Act {
-  id: number;
-  seq: number;
-  type: ActType;
-  narrative: string;
-  chronicle: string;
-  involved: string[];
-  importance: number;
 }
 
 export interface Character {
   charId: string;
   name: string;
+  origin: string;
   profile: string;
+  quirk: string;
   tags: string[];
-  type: 'human' | 'ai';
+  type: CharacterType;
   status: 'active' | 'leaving' | 'ended';
-  lastSeenAct: number;
+  lastSeenStory: number;
+}
+
+export interface StoryMember {
+  charId: string;
+  name: string;
+  origin: string;
+  type: CharacterType;
+}
+
+export interface StorySegment {
+  text: string;
+  focusCharIds: string[];
+}
+
+export interface RepairRule {
+  id: number;
+  storyId: number;
+  text: string;
+  createdAt: number;
+}
+
+export interface RepairStory {
+  id: number;
+  incident: string;
+  segments: StorySegment[];
+  members: StoryMember[];
+  rule: string;
+  personal: Record<string, string>;
+  createdAt: number;
+}
+
+export interface Batch {
+  batchId: string;
+  status: BatchStatus;
+  countdown: number;
+  members: string[];
+  storyId?: number;
+}
+
+export interface BatchView {
+  status: BatchStatus;
+  countdown: number;
+  members: StoryMember[];
+  storyId?: number;
 }
 
 export interface MockStoryState {
   world: WorldState;
   template: TemplateCard;
-  acts: Act[];
   characters: Character[];
-  nextActId: number;
+  rules: RepairRule[];
+  stories: RepairStory[];
+  batches: Batch[];
+  nextBatchId: number;
   nextCharacterId: number;
-  chapterIndex: number;
+  nextRuleId: number;
+  nextStoryId: number;
+  incidentIndex: number;
+  now: number;
 }
 
 export interface JoinInput {
@@ -50,6 +94,7 @@ export interface JoinInput {
   edits?: {
     name?: string;
     tagSwap?: string;
+    quirk?: string;
   };
   email?: string;
 }
@@ -58,10 +103,13 @@ export type JoinResult =
   | {
       accepted: true;
       charId: string;
+      batchId: string;
+      etaSeconds: number;
       name: string;
+      origin: string;
       profile: string;
+      quirk: string;
       tags: string[];
-      firstActId: number;
     }
   | {
       accepted: false;
@@ -71,122 +119,165 @@ export type JoinResult =
       };
     };
 
-const FILL_TARGET = 12;
+const BATCH_TARGET = 3;
+const BATCH_SECONDS = 45;
 const rejectedName = '这个名字被世界吞掉了,换一个吧';
 const sensitiveWords = ['暴力', '杀', '死', '血', '仇'];
 
-const chapters = [
+const incidents = [
   {
-    opening: '今天早上,镇上所有的钟停在了同一秒。',
-    ending: '本篇完:大家终于发现,钟停住只是因为煎饼侠·王把钟楼当成了巨型煎饼锅。',
+    incident: '维修区第七号裂缝开始倒放昨天的雨,每一滴都要求补一张过期车票。',
+    rule: '雨天恐龙拥有优先购票权',
   },
   {
-    opening: '井底每天早晨都会准时寄出一封空白信。',
-    ending: '本篇完:空白信点名了所有路过的人,最后被梅老板拿去垫豆浆杯。',
+    incident: '星际电梯卡在赛博大唐和恐龙便利店之间,乘客只能用谜语找零。',
+    rule: '所有电梯只接受押韵的零钱',
   },
   {
-    opening: '集市上所有糖葫芦都指向北方。',
-    ending: '本篇完:北方原来是一张欠条,签名处写满了本篇出场者的名字。',
+    incident: '月亮的保修贴掉进豆浆锅,导致全城影子开始申请加班费。',
+    rule: '影子加班须由月亮盖章',
+  },
+  {
+    incident: '临时宇宙的客服铃同时响了十次,每次都接通到一只会计乌龟。',
+    rule: '龟壳发票可抵三秒时差',
+  },
+];
+
+const aiResidents: Array<Omit<Character, 'lastSeenStory' | 'status'>> = [
+  {
+    charId: 'ai_01',
+    name: '铆钉奶奶',
+    origin: '蒸汽月台',
+    profile: '随身带着一盒会唱歌的铆钉,专修不肯承认错误的门。',
+    quirk: '能把叹气拧成螺丝',
+    tags: ['稳', '会修', '嘴毒'],
+    type: 'ai',
+  },
+  {
+    charId: 'ai_02',
+    name: '恐龙售票员',
+    origin: '白垩纪候车厅',
+    profile: '所有车票都从尾巴尖撕下来,从不承认自己手短。',
+    quirk: '一跺脚就能给时间打孔',
+    tags: ['认真', '易怒', '守规矩'],
+    type: 'ai',
+  },
+  {
+    charId: 'ai_03',
+    name: '云端补丁师',
+    origin: '第九朵云',
+    profile: '给天气打补丁,但经常把晴天缝成口袋。',
+    quirk: '能把云折成临时收据',
+    tags: ['飘', '手巧', '怕晒'],
+    type: 'ai',
   },
 ];
 
 export function createMockWorld(override: Partial<WorldState> = {}): MockStoryState {
-  const world: WorldState = {
-    chapterOpening: chapters[0].opening,
-    fillCount: 3,
-    fillTarget: FILL_TARGET,
-    actSeq: 137,
-    ...override,
+  const story: RepairStory = {
+    id: 1,
+    incident: incidents[0].incident,
+    segments: [
+      {
+        text: '煎饼侠·王把摊饼铲插进裂缝,试图把倒放的雨摊成一张可退票的薄饼。',
+        focusCharIds: ['c_01'],
+      },
+      {
+        text: '小满和梅老板合力校准保修钟,结果钟面吐出一行批注:维修区在报告末尾批注:异常源,疑似与到场者有关。',
+        focusCharIds: ['c_02', 'c_03'],
+      },
+    ],
+    members: [
+      { charId: 'c_01', name: '煎饼侠·王', origin: '葱花钟楼', type: 'human' },
+      { charId: 'c_02', name: '小满', origin: '慢半拍钟表铺', type: 'ai' },
+      { charId: 'c_03', name: '梅老板', origin: '豆浆锅旁', type: 'human' },
+    ],
+    rule: incidents[0].rule,
+    personal: {
+      c_01: '煎饼侠·王发现自己把第一处裂缝摊平了,葱香因此成为维修区的报警声。',
+      c_03: '梅老板把豆浆泡沫贴在卷轴边缘,它成了第一枚临时补丁。',
+    },
+    createdAt: 1,
   };
 
   return {
-    world,
+    world: {
+      phase: 'running',
+      repairCount: 1,
+      finaleTarget: 10,
+      ...override,
+    },
     template: {
       templateId: 'tpl_tea_umbrella',
       name: '纸伞阿茶',
-      profile: '总说自己只是路过,但每次路过都会顺手拆掉一个谜团。',
+      origin: '赛博大唐伞铺',
+      profile: '总说自己只是路过,但每次路过都会顺手拆掉一个宇宙故障。',
+      quirk: '会把雨声折成临时地图',
       tags: ['嘴快', '护短', '怕冷'],
       tagOptions: ['嘴快', '护短', '怕冷', '嘴硬', '会装', '爱捡破烂'],
     },
-    acts: [
-      {
-        id: 134,
-        seq: 134,
-        type: 'opening',
-        narrative: chapters[0].opening,
-        chronicle: '本篇开头:全镇钟声同时停摆。',
-        involved: [],
-        importance: 5,
-      },
-      {
-        id: 135,
-        seq: 135,
-        type: 'act',
-        narrative: '煎饼侠·王在钟楼下发现一只倒走的麻雀,它每退一步,地砖就吐出一枚昨天的瓜子壳。',
-        chronicle: '钟楼下出现倒走麻雀。',
-        involved: ['c_01'],
-        importance: 4,
-      },
-      {
-        id: 136,
-        seq: 136,
-        type: 'beat',
-        narrative: '小满把停摆的怀表泡进豆浆,表针竟然开始指向每个正在憋笑的人。',
-        chronicle: '豆浆让怀表重新发声。',
-        involved: ['c_02', 'c_03'],
-        importance: 3,
-      },
-      {
-        id: 137,
-        seq: 137,
-        type: 'act',
-        narrative: '星图修士宣布所有钟声都押错了韵,于是全镇钟楼被迫临时参加诗歌朗诵。',
-        chronicle: '钟楼被卷入诗歌朗诵。',
-        involved: ['c_04'],
-        importance: 4,
-      },
-    ],
     characters: [
       {
         charId: 'c_01',
         name: '煎饼侠·王',
-        profile: '把摊饼铲当祖传法器,坚称所有谜题都能加葱解决。',
+        origin: '葱花钟楼',
+        profile: '把摊饼铲当祖传法器,坚称所有故障都能加葱解决。',
+        quirk: '能把圆形物体摊成道歉信',
         tags: ['莽', '馋', '讲义气'],
         type: 'human',
         status: 'active',
-        lastSeenAct: 135,
+        lastSeenStory: 1,
       },
       {
         charId: 'c_02',
         name: '小满',
+        origin: '慢半拍钟表铺',
         profile: '全镇最年轻的钟表修理工,但只修不准的表。',
+        quirk: '听得见秒针的借口',
         tags: ['轴', '手巧', '嘴硬'],
         type: 'ai',
         status: 'active',
-        lastSeenAct: 136,
+        lastSeenStory: 1,
       },
       {
         charId: 'c_03',
         name: '梅老板',
+        origin: '豆浆锅旁',
         profile: '豆浆摊老板,能从泡沫形状判断今天谁会迟到。',
+        quirk: '能用豆浆泡沫盖章',
         tags: ['稳', '八卦', '会装'],
         type: 'human',
         status: 'active',
-        lastSeenAct: 136,
+        lastSeenStory: 1,
       },
       {
         charId: 'c_04',
         name: '星图修士',
+        origin: '欠账星图馆',
         profile: '把星图画在账本背面,欠账从不还,预言倒是很准。',
+        quirk: '能把欠条折成星座',
         tags: ['神秘', '欠账', '认真'],
         type: 'ai',
         status: 'active',
-        lastSeenAct: 137,
+        lastSeenStory: 1,
       },
     ],
-    nextActId: 140,
+    rules: [
+      {
+        id: 1,
+        storyId: 1,
+        text: '临时维修区内,葱香可作为报警声',
+        createdAt: 1,
+      },
+    ],
+    stories: [story],
+    batches: [],
+    nextBatchId: 1,
     nextCharacterId: 5,
-    chapterIndex: 0,
+    nextRuleId: 2,
+    nextStoryId: 2,
+    incidentIndex: 1,
+    now: 1,
   };
 }
 
@@ -206,121 +297,167 @@ export function joinMockWorld(world: MockStoryState, input: JoinInput): JoinResu
   const character: Character = {
     charId,
     name: editedName || world.template.name,
+    origin: world.template.origin,
     profile: world.template.profile,
+    quirk: input.edits?.quirk?.trim() || world.template.quirk,
     tags,
     type: 'human',
     status: 'active',
-    lastSeenAct: world.world.actSeq,
+    lastSeenStory: world.world.repairCount,
   };
   world.characters.push(character);
-  const act = appendMiddleAct(world, {
-    type: 'act',
-    narrative: `${character.name}一脚踩进“${world.world.chapterOpening}”的情境里,刚抬头就撞上了@煎饼侠·王的命运。两人决定先把停住的钟当成煎饼模具研究一下。`,
-    chronicle: `${character.name}入场,本篇多出一枚脚印。`,
-    involved: [charId],
-    importance: 4,
-  });
-  character.lastSeenAct = act.seq;
+
+  const batch = currentGatheringBatch(world);
+  batch.members.push(charId);
+  if (batch.members.length >= BATCH_TARGET) {
+    completeBatch(world, batch);
+  }
 
   return {
     accepted: true,
     charId,
+    batchId: batch.batchId,
+    etaSeconds: batch.countdown,
     name: character.name,
+    origin: character.origin,
     profile: character.profile,
+    quirk: character.quirk,
     tags,
-    firstActId: act.id,
   };
 }
 
-export function tickMockWorld(world: MockStoryState, hint = '风把一张没有署名的收据吹到钟楼门口。'): void {
-  const involved = pickColdCharacters(world, 3).map((character) => character.charId);
-  appendMiddleAct(world, {
-    type: 'beat',
-    narrative: `${involved.map((id) => characterName(world, id)).join('、')}撞见了新幕: ${hint} 这事仍发生在“${world.world.chapterOpening}”之内,大家吵了半天,最后一致认为先找个会修锅的人。`,
-    chronicle: `节拍幕: ${hint}`,
-    involved,
-    importance: 3,
-  });
+export function getBatchStatus(world: MockStoryState, batchId: string): BatchView {
+  const batch = world.batches.find((item) => item.batchId === batchId);
+  if (!batch) {
+    return { status: 'done', countdown: 0, members: [] };
+  }
+  return {
+    status: batch.status,
+    countdown: batch.countdown,
+    members: batch.members.map((charId) => storyMember(world, charId)),
+    storyId: batch.storyId,
+  };
 }
 
-function appendMiddleAct(
-  world: MockStoryState,
-  act: Omit<Act, 'id' | 'seq'>,
-): Act {
-  const created = appendAct(world, act);
-  world.world.fillCount += 1;
-  for (const charId of created.involved) {
+export function tickMockWorld(world: MockStoryState, seconds = 30): void {
+  world.now += 1;
+  const batch = world.batches.find((item) => item.status === 'gathering');
+  if (batch) {
+    batch.countdown = Math.max(0, batch.countdown - seconds);
+    if (batch.countdown === 0) {
+      while (batch.members.length < BATCH_TARGET) {
+        batch.members.push(addAiResident(world).charId);
+      }
+      completeBatch(world, batch);
+    }
+    return;
+  }
+
+  if (seconds >= 180 && world.world.phase === 'running') {
+    const autoBatch = createBatch(world);
+    while (autoBatch.members.length < BATCH_TARGET) {
+      autoBatch.members.push(addAiResident(world).charId);
+    }
+    completeBatch(world, autoBatch);
+  }
+}
+
+function currentGatheringBatch(world: MockStoryState): Batch {
+  const existing = world.batches.find((batch) => batch.status === 'gathering');
+  return existing ?? createBatch(world);
+}
+
+function createBatch(world: MockStoryState): Batch {
+  const batch: Batch = {
+    batchId: `b_${String(world.nextBatchId).padStart(2, '0')}`,
+    status: 'gathering',
+    countdown: BATCH_SECONDS,
+    members: [],
+  };
+  world.nextBatchId += 1;
+  world.batches.push(batch);
+  return batch;
+}
+
+function completeBatch(world: MockStoryState, batch: Batch): void {
+  if (batch.status === 'done') {
+    return;
+  }
+  batch.status = 'weaving';
+  const incident = incidents[world.incidentIndex % incidents.length];
+  world.incidentIndex += 1;
+  const members = batch.members.map((charId) => storyMember(world, charId));
+  const storyId = world.nextStoryId;
+  const ruleId = world.nextRuleId;
+  const story: RepairStory = {
+    id: storyId,
+    incident: incident.incident,
+    segments: members.map((member, index) => ({
+      text: `${member.name}来自${member.origin},在第${index + 1}道裂缝旁把自己的怪癖接进维修流程。${member.name}坚持说这不是故障,只是宇宙临时需要一枚更离谱的补丁。`,
+      focusCharIds: [member.charId],
+    })).concat({
+      text: `维修区在报告末尾批注:异常源,疑似与到场者有关。新规写入朱批:${incident.rule}。`,
+      focusCharIds: members.map((member) => member.charId),
+    }),
+    members,
+    rule: incident.rule,
+    personal: Object.fromEntries(
+      members.map((member) => [
+        member.charId,
+        `${member.name}被记录为本次修复的关键印章,其怪癖在金线合拢前发挥了一次决定性作用。`,
+      ]),
+    ),
+    createdAt: world.now,
+  };
+  const rule: RepairRule = {
+    id: ruleId,
+    storyId,
+    text: incident.rule,
+    createdAt: world.now,
+  };
+  world.stories.push(story);
+  world.rules.push(rule);
+  world.nextStoryId += 1;
+  world.nextRuleId += 1;
+  world.world.repairCount += 1;
+  for (const charId of batch.members) {
     const character = world.characters.find((item) => item.charId === charId);
     if (character) {
-      character.lastSeenAct = created.seq;
+      character.lastSeenStory = storyId;
     }
   }
-  if (world.world.fillCount >= world.world.fillTarget) {
-    finishChapter(world, created.involved);
+  if (world.world.repairCount >= world.world.finaleTarget) {
+    world.world.phase = 'finale';
   }
-  return created;
+  batch.status = 'done';
+  batch.countdown = 0;
+  batch.storyId = storyId;
 }
 
-function finishChapter(world: MockStoryState, involved: string[]): void {
-  const chapter = chapters[world.chapterIndex % chapters.length];
-  const named = chapterCast(world).join('、') || involved.map((id) => characterName(world, id)).join('、') || '所有路过的人';
-  appendAct(world, {
-    type: 'ending',
-    narrative: `${chapter.ending} 被点名的有:${named}。`,
-    chronicle: '本篇完,终章票打印。',
-    involved,
-    importance: 5,
-  });
-  world.chapterIndex = (world.chapterIndex + 1) % chapters.length;
-  world.world.fillCount = 0;
-  world.world.chapterOpening = chapters[world.chapterIndex].opening;
-  appendAct(world, {
-    type: 'opening',
-    narrative: world.world.chapterOpening,
-    chronicle: '下一篇开头自动接上。',
-    involved: [],
-    importance: 5,
-  });
-}
-
-function appendAct(
-  world: MockStoryState,
-  act: Omit<Act, 'id' | 'seq'>,
-): Act {
-  world.world.actSeq += 1;
-  const created: Act = {
-    id: world.nextActId,
-    seq: world.world.actSeq,
-    ...act,
+function addAiResident(world: MockStoryState): Character {
+  const base = aiResidents[(world.characters.filter((character) => character.type === 'ai').length - 2) % aiResidents.length];
+  const character: Character = {
+    ...base,
+    charId: `ai_${String(world.nextCharacterId).padStart(2, '0')}`,
+    status: 'active',
+    lastSeenStory: world.world.repairCount,
   };
-  world.nextActId += 1;
-  world.acts.push(created);
-  return created;
+  world.nextCharacterId += 1;
+  world.characters.push(character);
+  return character;
 }
 
-function chapterCast(world: MockStoryState): string[] {
-  const ids = new Set<string>();
-  for (const act of world.acts) {
-    if (act.type === 'opening') {
-      ids.clear();
-      continue;
-    }
-    for (const id of act.involved) {
-      ids.add(id);
-    }
+function storyMember(world: MockStoryState, charId: string): StoryMember {
+  const character = world.characters.find((item) => item.charId === charId);
+  if (!character) {
+    return { charId, name: charId, origin: '未知维修区', type: 'ai' };
   }
-  return [...ids].map((id) => characterName(world, id));
-}
-
-function pickColdCharacters(world: MockStoryState, count: number): Character[] {
-  return [...world.characters]
-    .filter((character) => character.status === 'active')
-    .sort((left, right) => left.lastSeenAct - right.lastSeenAct)
-    .slice(0, count);
-}
-
-function characterName(world: MockStoryState, charId: string): string {
-  return world.characters.find((character) => character.charId === charId)?.name ?? charId;
+  return {
+    charId: character.charId,
+    name: character.name,
+    origin: character.origin,
+    type: character.type,
+  };
 }
 
 function applyTagSwap(tags: string[], options: string[], tagSwap?: string): string[] {
