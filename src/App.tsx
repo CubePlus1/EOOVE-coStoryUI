@@ -1,451 +1,492 @@
-import { useEffect, useMemo, useState } from 'react';
-import {
-  BookOpenText,
-  ChevronRight,
-  Landmark,
-  MonitorUp,
-  Puzzle,
-  ScrollText,
-  Sparkles,
-  Ticket,
-  UserRoundPen,
-} from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Lightbulb, MonitorUp, ReceiptText } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
-  type Act,
-  type Character,
-  type JoinResult,
+  type IdeaStatusView,
   type MockStoryState,
+  type SubmitIdeaResult,
   createMockWorld,
-  joinMockWorld,
+  submitIdeaMockWorld,
   tickMockWorld,
 } from './mock/story';
-import {
-  getPersonalStoryEntries,
-  getStoryFlowEntries,
-  getWallStoryEntries,
-  type StoryEntry,
-} from './view-model/storyEntries';
+import { type AsciiBookPage, getAsciiBookPages, getEditionDigest, getTrackedIdea } from './view-model/storyEntries';
 
-type ViewMode = 'phone' | 'wall' | 'card';
-type PhonePhase = 'draw' | 'writing' | 'reveal' | 'world';
-type StoryTab = 'world' | 'mine';
+type ViewMode = 'phone' | 'screen' | 'card';
+type PhonePhase = 'submit' | 'accepted' | 'tracking';
+
+const brandTitle = 'EchoLog';
+const brandSub = 'AI Hackathon Relay';
+
+export interface BookPage extends AsciiBookPage {}
 
 export function App() {
-  const [view, setView] = useState<ViewMode>(() => {
-    const viewParam = new URLSearchParams(window.location.search).get('view');
-    return viewParam === 'phone' || viewParam === 'card' || viewParam === 'wall' ? viewParam : 'wall';
-  });
-  const [story, setStory] = useState<MockStoryState>(() => createMockWorld());
-  const [phase, setPhase] = useState<PhonePhase>('draw');
-  const [tab, setTab] = useState<StoryTab>('world');
-  const [nameEdit, setNameEdit] = useState('');
-  const [selectedTag, setSelectedTag] = useState('');
+  const [view, setView] = useState<ViewMode>(() => initialViewMode());
+  const [world, setWorld] = useState<MockStoryState>(() => createMockWorld());
+  const [phase, setPhase] = useState<PhonePhase>('submit');
+  const [ideaText, setIdeaText] = useState('');
+  const [investorName, setInvestorName] = useState('');
   const [email, setEmail] = useState('');
-  const [joinResult, setJoinResult] = useState<Extract<JoinResult, { accepted: true }> | null>(null);
-  const [joinError, setJoinError] = useState('');
-  const [featureAct, setFeatureAct] = useState<Act | null>(null);
-  const [legendFlash, setLegendFlash] = useState<Act | null>(null);
+  const [submitResult, setSubmitResult] = useState<Extract<SubmitIdeaResult, { accepted: true }> | null>(null);
+  const [submitError, setSubmitError] = useState('');
+
+  const trackedIdea = useMemo(() => getTrackedIdea(world, submitResult?.ideaId ?? null), [submitResult?.ideaId, world]);
 
   useEffect(() => {
     const interval = window.setInterval(() => {
-      if (document.hidden || phase === 'writing') {
+      if (document.hidden) {
         return;
       }
-      setStory((previous) => {
-        const next = cloneStory(previous);
-        const previousLatest = next.acts.at(-1)?.id;
-        tickMockWorld(next);
-        const latest = next.acts.at(-1);
-        if (latest && latest.id !== previousLatest && (latest.type === 'twist' || latest.type === 'reveal')) {
-          setLegendFlash(latest);
-          window.setTimeout(() => setLegendFlash(null), 3600);
-        }
+      setWorld((previous) => {
+        const next = cloneWorld(previous);
+        tickMockWorld(next, 25);
         return next;
       });
-    }, 5600);
+    }, 6000);
     return () => window.clearInterval(interval);
-  }, [phase]);
+  }, []);
 
-  const joinedCharacter = useMemo(() => {
-    if (!joinResult) {
-      return null;
+  useEffect(() => {
+    if (phase === 'accepted' && trackedIdea?.teamName) {
+      setPhase('tracking');
     }
-    return story.characters.find((character) => character.charId === joinResult.charId) ?? null;
-  }, [joinResult, story.characters]);
-  const wallEntries = useMemo(() => getWallStoryEntries(story), [story]);
-  const worldEntries = useMemo(() => getStoryFlowEntries(story), [story]);
-  const personalEntries = useMemo(
-    () => (joinResult ? getPersonalStoryEntries(story, joinResult.charId) : []),
-    [joinResult, story],
-  );
+  }, [phase, trackedIdea?.teamName]);
 
   function switchView(nextView: ViewMode) {
     setView(nextView);
-    const url = new URL(window.location.href);
-    url.searchParams.set('view', nextView);
-    window.history.replaceState(null, '', url);
+    if (nextView === 'screen') {
+      window.location.hash = '#/screen';
+      window.localStorage.setItem('echolog_view', 'screen');
+      return;
+    }
+    window.localStorage.setItem('echolog_view', nextView);
+    window.history.replaceState(null, '', window.location.pathname + window.location.search);
   }
 
-  function submitJoin() {
-    setJoinError('');
-    setPhase('writing');
-    window.setTimeout(() => {
-      setStory((previous) => {
-        const next = cloneStory(previous);
-        const result = joinMockWorld(next, {
-          templateId: next.template.templateId,
-          edits: {
-            name: nameEdit,
-            tagSwap: selectedTag,
-          },
-          email,
-        });
-        if (!result.accepted) {
-          setJoinError(result.error.message);
-          setPhase('draw');
-          return next;
-        }
-        const firstAct = next.acts.find((act) => act.id === result.firstActId) ?? null;
-        setJoinResult(result);
-        setFeatureAct(firstAct);
-        setPhase('reveal');
+  function submitIdea() {
+    setSubmitError('');
+    setWorld((previous) => {
+      const next = cloneWorld(previous);
+      const result = submitIdeaMockWorld(next, { text: ideaText, investorName, email });
+      if (!result.accepted) {
+        setSubmitError(result.error.message);
+        setPhase('submit');
         return next;
-      });
-    }, 900);
+      }
+      setSubmitResult(result);
+      setPhase('accepted');
+      return next;
+    });
   }
-
-  const modeButtons = (
-    <nav className="mode-switch" aria-label="展示模式">
-      <button className={view === 'phone' ? 'active' : ''} type="button" onClick={() => switchView('phone')}>
-        <UserRoundPen size={17} />
-        H5
-      </button>
-      <button className={view === 'wall' ? 'active' : ''} type="button" onClick={() => switchView('wall')}>
-        <MonitorUp size={17} />
-        大屏
-      </button>
-      <button className={view === 'card' ? 'active' : ''} type="button" onClick={() => switchView('card')}>
-        <ScrollText size={17} />
-        结局卡
-      </button>
-    </nav>
-  );
 
   return (
-    <main className="chronicle-shell">
-      <div className="paper-field" aria-hidden="true" />
-      {modeButtons}
-
-      <AnimatePresence mode="wait">
-        {view === 'wall' && (
-          <motion.section key="wall" className="wall-stage" {...pageMotion}>
-            <LegendBanner story={story} />
-            <section className="wall-flow" aria-label="共享故事流">
-              <div className="wall-title">
-                <p className="eyebrow">EchoLog · 开放世界</p>
-                <h1>所有角色围着同一个谜题越跑越偏</h1>
-              </div>
-              <div className="story-column">
-                {wallEntries.map((entry, index) => (
-                  <StoryLine entry={entry} key={entry.id} featured={index === wallEntries.length - 1} />
-                ))}
-              </div>
-            </section>
-            <ChronicleRibbon acts={story.acts} />
-            <CharacterWall story={story} highlightCharId={joinResult?.charId} />
-          </motion.section>
-        )}
-
-        {view === 'phone' && (
-          <motion.section key="phone" className="phone-scene" {...pageMotion}>
-            <div className="phone-frame">
-              <LegendBanner story={story} compact />
-              <AnimatePresence mode="wait">
-                {phase === 'draw' && (
-                  <DrawCardPage
-                    email={email}
-                    error={joinError}
-                    nameEdit={nameEdit}
-                    selectedTag={selectedTag}
-                    story={story}
-                    onEmailChange={setEmail}
-                    onNameChange={setNameEdit}
-                    onSubmit={submitJoin}
-                    onTagChange={setSelectedTag}
-                  />
-                )}
-                {phase === 'writing' && <WritingPage />}
-                {phase === 'reveal' && (
-                  <RevealPage
-                    act={featureAct}
-                    character={joinedCharacter}
-                    onStay={() => setPhase('world')}
-                    onWall={() => switchView('wall')}
-                  />
-                )}
-                {phase === 'world' && (
-                  <WorldPage
-                    personalEntries={personalEntries}
-                    tab={tab}
-                    worldEntries={worldEntries}
-                    onTabChange={setTab}
-                  />
-                )}
-              </AnimatePresence>
-            </div>
-          </motion.section>
-        )}
-
-        {view === 'card' && (
-          <motion.section key="card" className="ending-scene" {...pageMotion}>
-            <article className="ending-card">
-              <div className="seal">终章</div>
-              <p className="eyebrow">开放世界仍在继续</p>
-              <h1>{joinedCharacter?.name ?? '煎饼侠·王'}</h1>
-              <p className="ending-copy">
-                你把最后一张线索票塞进钟楼门缝。后来的人说,每当谜题跑偏,门缝里都会飘出一股刚出锅的葱香。
-              </p>
-              <div className="qr-mark">EchoLog</div>
-              <button className="primary-action" type="button">
-                <Ticket size={18} />
-                保存长图
-              </button>
-            </article>
-          </motion.section>
-        )}
-      </AnimatePresence>
-
-      <AnimatePresence>
-        {legendFlash && (
-          <motion.div className={`legend-takeover ${legendFlash.type}`} {...fadeMotion}>
-            <motion.div initial={{ scale: 0.9, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={springy}>
-              <Sparkles size={38} />
-              <h2>{legendFlash.type === 'reveal' ? '真相公告' : '传说转折'}</h2>
-              <p>{legendFlash.narrative}</p>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+    <main className="echolog-shell">
+      <ModeSwitch view={view} onSwitch={switchView} />
+      {view === 'phone' && (
+        <PhoneFlow
+          email={email}
+          error={submitError}
+          ideaText={ideaText}
+          investorName={investorName}
+          phase={phase}
+          result={submitResult}
+          trackedIdea={trackedIdea}
+          world={world}
+          onEmailChange={setEmail}
+          onIdeaTextChange={setIdeaText}
+          onInvestorNameChange={setInvestorName}
+          onScreen={() => switchView('screen')}
+          onSubmit={submitIdea}
+          onTracking={() => setPhase('tracking')}
+        />
+      )}
+      {view === 'screen' && <HackathonScreen world={world} />}
+      {view === 'card' && <CertificateCard trackedIdea={trackedIdea} world={world} />}
     </main>
   );
 }
 
-function DrawCardPage({
+function initialViewMode(): ViewMode {
+  if (window.location.hash === '#/screen') {
+    return 'screen';
+  }
+  const stored = window.localStorage.getItem('echolog_view');
+  return stored === 'screen' || stored === 'card' ? stored : 'phone';
+}
+
+function ModeSwitch({ onSwitch, view }: { onSwitch: (view: ViewMode) => void; view: ViewMode }) {
+  return (
+    <nav className="mode-switch" aria-label="展示模式">
+      <button className={view === 'phone' ? 'active' : ''} type="button" onClick={() => onSwitch('phone')}>
+        <Lightbulb size={17} />
+        投idea
+      </button>
+      <button className={view === 'screen' ? 'active' : ''} type="button" onClick={() => onSwitch('screen')}>
+        <MonitorUp size={17} />
+        大屏
+      </button>
+      <button className={view === 'card' ? 'active' : ''} type="button" onClick={() => onSwitch('card')}>
+        <ReceiptText size={17} />
+        证书
+      </button>
+    </nav>
+  );
+}
+
+function PhoneFlow({
   email,
   error,
-  nameEdit,
-  selectedTag,
-  story,
+  ideaText,
+  investorName,
+  phase,
+  result,
+  trackedIdea,
+  world,
   onEmailChange,
-  onNameChange,
+  onIdeaTextChange,
+  onInvestorNameChange,
+  onScreen,
   onSubmit,
-  onTagChange,
+  onTracking,
 }: {
   email: string;
   error: string;
-  nameEdit: string;
-  selectedTag: string;
-  story: MockStoryState;
+  ideaText: string;
+  investorName: string;
+  phase: PhonePhase;
+  result: Extract<SubmitIdeaResult, { accepted: true }> | null;
+  trackedIdea: IdeaStatusView | null;
+  world: MockStoryState;
   onEmailChange: (value: string) => void;
-  onNameChange: (value: string) => void;
+  onIdeaTextChange: (value: string) => void;
+  onInvestorNameChange: (value: string) => void;
+  onScreen: () => void;
   onSubmit: () => void;
-  onTagChange: (value: string) => void;
+  onTracking: () => void;
 }) {
+  const digest = getEditionDigest(world);
   return (
-    <motion.div className="phone-page draw-page" key="draw" {...pageMotion}>
-      <div className="card-stack">
-        <motion.article className="draw-card" initial={{ rotate: -2, y: 14 }} animate={{ rotate: 0, y: 0 }} transition={springy}>
-          <div className="ticket-edge">随机角色卡</div>
-          <h1>{nameEdit || story.template.name}</h1>
-          <p>{story.template.profile}</p>
-          <div className="tag-row">
-            {(selectedTag ? [selectedTag, ...story.template.tags.filter((tag) => tag !== selectedTag).slice(0, 2)] : story.template.tags).map((tag) => (
-              <span key={tag}>{tag}</span>
-            ))}
+    <section className="phone-stage">
+      <AnimatePresence mode="wait">
+        {phase === 'submit' && (
+          <motion.div className="phone-scroll idea-card" key="submit" {...pageMotion}>
+            <div className="phone-kicker">{brandTitle} · {digest.label}</div>
+            <h1>投一个 idea 给 AI 队伍</h1>
+            <p>它们会认领、开发、跑偏、路演,你在追踪页看它被做成什么样。</p>
+            <label>
+              idea
+              <textarea
+                maxLength={30}
+                value={ideaText}
+                onChange={(event) => onIdeaTextChange(event.target.value)}
+                placeholder="例: 给评委的咖啡自动写点评"
+              />
+              <span className="field-count">{ideaText.length} / 30</span>
+            </label>
+            <label>
+              投资人署名
+              <input maxLength={12} value={investorName} onChange={(event) => onInvestorNameChange(event.target.value)} placeholder="可选" />
+            </label>
+            <label>
+              邮箱
+              <input value={email} onChange={(event) => onEmailChange(event.target.value)} placeholder="可选,用于结果通知" />
+            </label>
+            <EditionTicker world={world} />
+            {error && <p className="form-error">{error}</p>}
+            <button className="open-book inline" type="button" onClick={onSubmit}>
+              <span className="open-book-seal">E</span>
+              <span className="open-book-text">提交给组委会</span>
+            </button>
+            <button className="screen-hint" type="button" onClick={onScreen}>
+              打开展位大屏
+            </button>
+          </motion.div>
+        )}
+        {phase === 'accepted' && (
+          <motion.div className="phone-scroll receipt-card" key="accepted" {...pageMotion}>
+            <div className="phone-kicker">组委会已受理</div>
+            <h1>{result?.receiptNo ?? 'HK7-000'}</h1>
+            <p>你的 idea 已进入第 {world.edition.no} 届评审池。下一次 tick 内,AI 队伍会先开始议论它。</p>
+            <div className="receipt-box">
+              <span>idea</span>
+              <strong>{result?.text}</strong>
+            </div>
+            <button className="nav-btn strong" type="button" onClick={onTracking}>
+              追踪它的命运
+            </button>
+          </motion.div>
+        )}
+        {phase === 'tracking' && (
+          <motion.div className="phone-scroll tracking-card" key="tracking" {...pageMotion}>
+            <div className="phone-kicker">{trackedIdea?.receiptNo ?? result?.receiptNo}</div>
+            <h1>{trackedIdea?.teamName ?? '等待认领'}</h1>
+            <p>{trackedIdea?.currentForm ?? 'idea 正在池子里等待一支队伍伸手。'}</p>
+            {trackedIdea && <IdeaTimeline status={trackedIdea} />}
+            <div className="bug-card">
+              <span>最新 bug</span>
+              <strong>{trackedIdea?.currentBug ?? '等待第一条现场反馈'}</strong>
+            </div>
+            <button className="nav-btn strong" type="button" onClick={onScreen}>
+              看大屏翻页
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </section>
+  );
+}
+
+function EditionTicker({ world }: { world: MockStoryState }) {
+  const digest = getEditionDigest(world);
+  return (
+    <div className="edition-ticker">
+      <span>{digest.label} · {digest.phaseLabel}</span>
+      <strong>{digest.activeProjectCount} 支队伍正在开发 / {digest.ideaCount} 个 idea 入池</strong>
+    </div>
+  );
+}
+
+function IdeaTimeline({ status }: { status: IdeaStatusView }) {
+  return (
+    <ol className="idea-timeline">
+      {status.timeline.map((item) => (
+        <li className={item.reached ? 'reached' : ''} key={item.key}>
+          <span aria-hidden="true" />
+          <div>
+            <strong>{item.label}</strong>
+            <p>{item.detail}</p>
           </div>
-        </motion.article>
-      </div>
-
-      <label className="field-line">
-        改名
-        <input maxLength={8} value={nameEdit} onChange={(event) => onNameChange(event.target.value)} placeholder="8字以内" />
-      </label>
-
-      <div className="tag-picker" aria-label="换性格标签">
-        {story.template.tagOptions.map((tag) => (
-          <button className={selectedTag === tag ? 'active' : ''} key={tag} type="button" onClick={() => onTagChange(tag)}>
-            {tag}
-          </button>
-        ))}
-      </div>
-
-      <label className="field-line">
-        邮箱
-        <input value={email} onChange={(event) => onEmailChange(event.target.value)} placeholder="可选" />
-      </label>
-
-      {error && <p className="form-error">{error}</p>}
-      <button className="primary-action" type="button" onClick={onSubmit}>
-        <Sparkles size={18} />
-        直接进入世界
-      </button>
-    </motion.div>
-  );
-}
-
-function WritingPage() {
-  return (
-    <motion.div className="phone-page writing-page" key="writing" {...pageMotion}>
-      <motion.div animate={{ rotate: [0, -2, 2, 0] }} transition={{ repeat: Infinity, duration: 1.4, ease: 'easeInOut' }}>
-        <BookOpenText size={42} />
-      </motion.div>
-      <h1>世界正在把你写进去...</h1>
-    </motion.div>
-  );
-}
-
-function RevealPage({
-  act,
-  character,
-  onStay,
-  onWall,
-}: {
-  act: Act | null;
-  character: Character | null;
-  onStay: () => void;
-  onWall: () => void;
-}) {
-  return (
-    <motion.div className="phone-page reveal-page" key="reveal" {...pageMotion}>
-      <article className="first-act">
-        <p className="eyebrow">你撞上了 @煎饼侠·王 的命运</p>
-        <h1>{character?.name ?? '新角色'} 已入场</h1>
-        <p>{act?.narrative ?? '第一幕正在显影。'}</p>
-      </article>
-      <div className="action-pair">
-        <button className="secondary-action" type="button" onClick={onWall}>
-          <Landmark size={18} />
-          抬头看大屏
-        </button>
-        <button className="primary-action" type="button" onClick={onStay}>
-          <ChevronRight size={18} />
-          留在这
-        </button>
-      </div>
-    </motion.div>
-  );
-}
-
-function WorldPage({
-  personalEntries,
-  tab,
-  worldEntries,
-  onTabChange,
-}: {
-  personalEntries: StoryEntry[];
-  tab: StoryTab;
-  worldEntries: StoryEntry[];
-  onTabChange: (tab: StoryTab) => void;
-}) {
-  const entries = tab === 'world' ? worldEntries : personalEntries;
-  return (
-    <motion.div className="phone-page world-page" key="world" {...pageMotion}>
-      <div className="tabs" role="tablist">
-        <button className={tab === 'world' ? 'active' : ''} type="button" onClick={() => onTabChange('world')}>
-          世界
-        </button>
-        <button className={tab === 'mine' ? 'active' : ''} type="button" onClick={() => onTabChange('mine')}>
-          我的故事
-        </button>
-      </div>
-      <div className="mobile-feed">
-        {entries.map((entry) => (
-          <StoryLine entry={entry} key={`${tab}-${entry.id}`} />
-        ))}
-      </div>
-    </motion.div>
-  );
-}
-
-function LegendBanner({ compact = false, story }: { compact?: boolean; story: MockStoryState }) {
-  const toTwist = Math.max(0, story.world.nextTwistAt - (story.world.clueCount % story.world.nextTwistAt || story.world.nextTwistAt));
-  const progress = Math.min(100, (story.world.clueCount / story.world.nextTwistAt) * 100);
-  return (
-    <header className={`legend-banner ${compact ? 'compact' : ''}`}>
-      <div>
-        <p className="eyebrow">当前传说</p>
-        <h2>{story.world.legend}</h2>
-      </div>
-      <div className="clue-meter" aria-label={`线索进度 ${story.world.clueCount}/${story.world.nextTwistAt}`}>
-        <Puzzle size={18} />
-        <span>{story.world.clueCount}/{story.world.nextTwistAt}</span>
-        <i>
-          <b style={{ width: `${progress}%` }} />
-        </i>
-        <small>{toTwist === 0 ? '转折临界' : `差${toTwist}条转折`}</small>
-      </div>
-    </header>
-  );
-}
-
-function StoryLine({ entry, featured = false }: { entry: StoryEntry; featured?: boolean }) {
-  return (
-    <motion.article className={`story-line ${entry.type} ${featured ? 'featured' : ''}`} layout initial={{ opacity: 0, y: 18 }} animate={{ opacity: 1, y: 0 }}>
-      <strong>{entry.title}</strong>
-      <p>{entry.text}</p>
-      <small>{entry.chronicle}</small>
-    </motion.article>
-  );
-}
-
-function ChronicleRibbon({ acts }: { acts: Act[] }) {
-  const lines = [...acts.slice(-8), ...acts.slice(-8)];
-  return (
-    <section className="chronicle-ribbon" aria-label="EchoLog 事件流">
-      <div>
-        {lines.map((act, index) => (
-          <span key={`${act.id}-${index}`}>{act.chronicle}</span>
-        ))}
-      </div>
-    </section>
-  );
-}
-
-function CharacterWall({ highlightCharId, story }: { highlightCharId?: string; story: MockStoryState }) {
-  return (
-    <section className="character-wall" aria-label="角色卡墙">
-      {story.characters.map((character, index) => (
-        <motion.article
-          className={`${character.status === 'active' ? '' : 'ended'} ${character.charId === highlightCharId ? 'newcomer' : ''}`}
-          key={character.charId}
-          initial={{ opacity: 0, y: 22, scale: 0.92 }}
-          animate={{ opacity: 1, y: 0, scale: character.charId === highlightCharId ? 1.08 : 1 }}
-          transition={{ delay: index * 0.05, duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
-        >
-          <span>{character.name.slice(0, 1)}</span>
-          <strong>{character.name}</strong>
-          <small>{character.tags.slice(0, 2).join(' / ')}</small>
-        </motion.article>
+        </li>
       ))}
+    </ol>
+  );
+}
+
+function HackathonScreen({ world }: { world: MockStoryState }) {
+  const [flipped, setFlipped] = useState(0);
+  const bookRef = useRef<HTMLDivElement | null>(null);
+  const digest = getEditionDigest(world);
+  const pages = useMemo(() => buildBookPages(world), [world]);
+  const sheetCount = Math.ceil(pages.length / 2);
+  const currentFace = Math.min(flipped * 2, Math.max(0, pages.length - 1));
+
+  useEffect(() => {
+    if (flipped > sheetCount) {
+      setFlipped(sheetCount);
+    }
+  }, [flipped, sheetCount]);
+
+  useEffect(() => {
+    const interval = window.setInterval(() => {
+      setFlipped((value) => (sheetCount <= 1 ? 0 : (value + 1) % (sheetCount + 1)));
+    }, 5200);
+    return () => window.clearInterval(interval);
+  }, [sheetCount]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'ArrowRight' || event.key === 'PageDown' || event.key === ' ') {
+        event.preventDefault();
+        setFlipped((value) => clampBookSheet(value + 1, sheetCount));
+      }
+      if (event.key === 'ArrowLeft' || event.key === 'PageUp') {
+        event.preventDefault();
+        setFlipped((value) => clampBookSheet(value - 1, sheetCount));
+      }
+      if (event.key === 'Home') {
+        setFlipped(0);
+      }
+      if (event.key === 'End') {
+        setFlipped(sheetCount);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [sheetCount]);
+
+  function flipTo(target: number) {
+    setFlipped(clampBookSheet(target, sheetCount));
+  }
+
+  function handlePointerMove(event: React.PointerEvent<HTMLDivElement>) {
+    if (event.pointerType === 'touch' || !bookRef.current) {
+      return;
+    }
+    const tilt = screenBookTilt(event.clientX, event.clientY, window.innerWidth, window.innerHeight);
+    bookRef.current.style.setProperty('--tiltY', `${tilt.tiltY}deg`);
+    bookRef.current.style.setProperty('--tiltX', `${tilt.tiltX}deg`);
+  }
+
+  return (
+    <section className="hackathon-screen">
+      <header className="screen-head">
+        <div>
+          <p>{brandSub}</p>
+          <h1>{digest.label} · {digest.phaseLabel}</h1>
+        </div>
+        <EditionTicker world={world} />
+      </header>
+      <div className="screen-book-layout">
+        <section className="screen-book-scene" aria-label="EchoLog ASCII 书籍大屏">
+          <div
+            className="screen-book"
+            ref={bookRef}
+            onPointerMove={handlePointerMove}
+            onWheel={(event) => {
+              if (Math.abs(event.deltaY) < 12 && Math.abs(event.deltaX) < 12) {
+                return;
+              }
+              event.deltaY > 0 || event.deltaX > 0 ? flipTo(flipped + 1) : flipTo(flipped - 1);
+            }}
+          >
+            <div className="screen-book-spine" aria-hidden="true" />
+            <div className="screen-book-edge left" aria-hidden="true" />
+            <div className="screen-book-edge right" aria-hidden="true" />
+            <div className="screen-pages">
+              {Array.from({ length: sheetCount }, (_, index) => (
+                <ScreenSheet
+                  back={pages[index * 2 + 1]}
+                  current={flipped}
+                  flipped={index < flipped}
+                  front={pages[index * 2]}
+                  index={index}
+                  key={index}
+                  total={sheetCount}
+                />
+              ))}
+            </div>
+            <button
+              aria-label="前页"
+              className="book-hit-zone prev"
+              disabled={flipped === 0}
+              type="button"
+              onClick={() => flipTo(flipped - 1)}
+            />
+            <button
+              aria-label="后页"
+              className="book-hit-zone next"
+              disabled={flipped === sheetCount}
+              type="button"
+              onClick={() => flipTo(flipped + 1)}
+            />
+          </div>
+          <div className="screen-book-controls">
+            <button disabled={flipped === 0} type="button" onClick={() => flipTo(flipped - 1)}>前页</button>
+            <span>{flipped} / {sheetCount} 张</span>
+            <button disabled={flipped === sheetCount} type="button" onClick={() => flipTo(flipped + 1)}>后页</button>
+          </div>
+        </section>
+        <aside className="event-ledger">
+          <div className="ledger-title">LIVE BUS</div>
+          {world.events.slice(-6).reverse().map((event) => (
+            <p key={event.eventId}>{event.location} :: {event.text}</p>
+          ))}
+        </aside>
+      </div>
+      <footer className="screen-foot">
+        <span>ASCII UI 书页持续写入 · 满页自动翻页 · 当前面 {currentFace + 1} / {Math.max(pages.length, 1)}</span>
+      </footer>
     </section>
   );
 }
 
-function cloneStory(story: MockStoryState): MockStoryState {
+function ScreenSheet({ back, current, flipped, front, index, total }: {
+  back?: BookPage;
+  current: number;
+  flipped: boolean;
+  front?: BookPage;
+  index: number;
+  total: number;
+}) {
+  const zIndex = flipped ? index + 1 : total - index;
+  const depth = sheetDepth(index, current);
+  return (
+    <div
+      className={`screen-sheet ${flipped ? 'flipped' : ''}`}
+      style={{ zIndex, '--sheet-depth': `${depth}px` } as React.CSSProperties}
+    >
+      <BookLeaf page={front} side="front" />
+      <BookLeaf page={back} side="back" />
+    </div>
+  );
+}
+
+function BookLeaf({ page, side }: { page?: BookPage; side: 'front' | 'back' }) {
+  return (
+    <article className={`book-leaf-screen ${side}`}>
+      {page ? (
+        <motion.pre className="book-writing ascii-writing" key={page.pageId} initial="hidden" animate="show">
+          {page.lines.map((line, index) => (
+            <motion.span
+              custom={index}
+              key={`${line}-${index}`}
+              variants={{
+                hidden: { opacity: 0, clipPath: 'inset(0 100% 0 0)' },
+                show: (lineIndex: number) => ({
+                  opacity: 1,
+                  clipPath: 'inset(0 0% 0 0)',
+                  transition: { delay: lineIndex * 0.14, duration: 0.42, ease: [0.16, 1, 0.3, 1] },
+                }),
+              }}
+            >
+              {line}
+            </motion.span>
+          ))}
+        </motion.pre>
+      ) : (
+        <div className="book-writing empty" />
+      )}
+    </article>
+  );
+}
+
+function CertificateCard({ trackedIdea, world }: { trackedIdea: IdeaStatusView | null; world: MockStoryState }) {
+  return (
+    <section className="ending-scene">
+      <article className="ending-card">
+        <span className="stage-seal">E</span>
+        <p className="phone-kicker">EchoLog Certificate</p>
+        <h1>{trackedIdea?.receiptNo ?? `HK${world.edition.no}-PENDING`}</h1>
+        <p>{trackedIdea ? `你的 idea「${trackedIdea.text}」正在被 ${trackedIdea.teamName ?? 'AI 队伍'} 处理。` : '先提交一个 idea,这里会生成参赛证书预览。'}</p>
+        <div className="bug-card">
+          <span>当前形态</span>
+          <strong>{trackedIdea?.currentForm ?? '等待受理'}</strong>
+        </div>
+        <div className="qr-mark"><ReceiptText size={26} /> EchoLog</div>
+      </article>
+    </section>
+  );
+}
+
+function cloneWorld(world: MockStoryState): MockStoryState {
   return {
-    ...story,
-    world: { ...story.world },
-    template: {
-      ...story.template,
-      tags: [...story.template.tags],
-      tagOptions: [...story.template.tagOptions],
-    },
-    acts: story.acts.map((act) => ({ ...act, involved: [...act.involved] })),
-    characters: story.characters.map((character) => ({
-      ...character,
-      tags: [...character.tags],
-    })),
+    ...world,
+    edition: { ...world.edition },
+    agents: world.agents.map((agent) => ({ ...agent })),
+    teams: world.teams.map((team) => ({ ...team, memberIds: [...team.memberIds] })),
+    ideas: world.ideas.map((idea) => ({ ...idea })),
+    events: world.events.map((event) => ({ ...event })),
+  };
+}
+
+export function buildBookPages(world: MockStoryState, _maxChars = 112): BookPage[] {
+  return getAsciiBookPages(world);
+}
+
+export function clampBookSheet(target: number, sheetCount: number): number {
+  return Math.max(0, Math.min(sheetCount, target));
+}
+
+export function sheetDepth(index: number, current: number): number {
+  const distance = Math.abs(index - current);
+  return distance === 0 ? 0 : distance * -0.55;
+}
+
+export function screenBookTilt(clientX: number, clientY: number, width: number, height: number): { tiltX: number; tiltY: number } {
+  const nx = clientX / width - 0.5;
+  const ny = clientY / height - 0.5;
+  return {
+    tiltY: nx * 14,
+    tiltX: 8 - ny * 10,
   };
 }
 
@@ -455,12 +496,3 @@ const pageMotion = {
   exit: { opacity: 0, y: -14 },
   transition: { duration: 0.42, ease: [0.16, 1, 0.3, 1] },
 } as const;
-
-const fadeMotion = {
-  initial: { opacity: 0 },
-  animate: { opacity: 1 },
-  exit: { opacity: 0 },
-  transition: { duration: 0.28 },
-} as const;
-
-const springy = { duration: 0.7, ease: [0.16, 1, 0.3, 1] } as const;

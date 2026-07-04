@@ -1,54 +1,51 @@
 import { describe, expect, it } from 'vitest';
-import { createMockWorld, joinMockWorld } from '../mock/story';
-import {
-  getPersonalStoryEntries,
-  getStoryFlowEntries,
-  getWallStoryEntries,
-  toStoryEntry,
-} from './storyEntries';
+import { createMockWorld, submitIdeaMockWorld, tickMockWorld } from '../mock/story';
+import { getAsciiBookPages, getEditionDigest, getIdeaTimeline } from './storyEntries';
 
-describe('story entry view model v2', () => {
-  it('normalizes an act into a location-free display entry', () => {
-    const story = createMockWorld();
-    const act = story.acts[0];
+describe('hackathon view-model helpers', () => {
+  it('builds a phone tracking timeline from idea state and world events', () => {
+    const world = createMockWorld();
+    const submitted = submitIdeaMockWorld(world, { text: '把排队系统变成乐队' });
 
-    const entry = toStoryEntry(act);
-
-    expect(entry).toEqual({
-      id: act.id,
-      title: '线索 135',
-      text: act.narrative,
-      chronicle: act.chronicle,
-      type: act.type,
-      involved: act.involved,
-    });
-    expect(entry).not.toHaveProperty('location');
-    expect(entry).not.toHaveProperty('round');
-  });
-
-  it('returns one centered wall story flow instead of location sections', () => {
-    const story = createMockWorld();
-
-    const entries = getWallStoryEntries(story, 2);
-
-    expect(entries).toHaveLength(2);
-    expect(entries.every((entry) => entry.title.startsWith('线索'))).toBe(true);
-  });
-
-  it('uses the same entry shape for world and personal feeds', () => {
-    const story = createMockWorld();
-    const joined = joinMockWorld(story, { templateId: story.template.templateId });
-
-    if (!joined.accepted) {
-      throw new Error('Expected join to be accepted');
+    if (!submitted.accepted) {
+      throw new Error('Expected idea to be accepted');
     }
 
-    const worldEntries = getStoryFlowEntries(story, 7);
-    const personalEntries = getPersonalStoryEntries(story, joined.charId, 6);
+    tickMockWorld(world, 25);
+    const timeline = getIdeaTimeline(world, submitted.ideaId);
 
-    expect(worldEntries).toHaveLength(Math.min(story.acts.length, 7));
-    expect(personalEntries.every((entry) => entry.involved.includes(joined.charId))).toBe(true);
-    expect(worldEntries[0]).toHaveProperty('text');
-    expect(personalEntries[0]).toHaveProperty('chronicle');
+    expect(timeline).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ key: 'accepted', reached: true }),
+        expect.objectContaining({ key: 'gossiped', reached: true }),
+        expect.objectContaining({ key: 'claimed', reached: true }),
+        expect.objectContaining({ key: 'developing', reached: true }),
+        expect.objectContaining({ key: 'pitch', reached: false }),
+      ]),
+    );
+  });
+
+  it('summarizes the active edition without previous ledger concepts', () => {
+    const world = createMockWorld();
+    const digest = getEditionDigest(world);
+
+    expect(digest).toEqual({
+      label: '第7届',
+      phaseLabel: '开发前期',
+      teamCount: 3,
+      ideaCount: world.ideas.length,
+      activeProjectCount: 3,
+    });
+    expect(JSON.stringify(digest)).not.toContain('旧账本');
+  });
+
+  it('renders all big-screen book content as ASCII UI panels', () => {
+    const world = createMockWorld();
+    const pages = getAsciiBookPages(world);
+
+    expect(pages.length).toBeGreaterThan(2);
+    expect(pages.every((page) => page.lines[0].startsWith('+'))).toBe(true);
+    expect(pages.every((page) => page.lines.some((line) => line.startsWith('|')))).toBe(true);
+    expect(pages.some((page) => page.lines.join('\n').includes('[TEAM]'))).toBe(true);
   });
 });

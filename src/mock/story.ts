@@ -1,68 +1,90 @@
-export type ActType = 'act' | 'twist' | 'reveal' | 'beat';
+export type HackathonPhase = 'opening' | 'early_dev' | 'mid_crisis' | 'deadline' | 'pitch' | 'awards';
+export type AgentRole = 'hacker' | 'judge';
+export type IdeaStatus = 'pooled' | 'claimed' | 'developing' | 'pivoted' | 'presented' | 'awarded' | 'carried_over';
+export type EventType = 'accepted' | 'gossip' | 'claimed' | 'progress' | 'bug' | 'pitch' | 'award';
 
-export interface WorldState {
-  legend: string;
-  clueCount: number;
-  nextTwistAt: number;
-  nextRevealAt: number;
-  actSeq: number;
+export interface Edition {
+  no: number;
+  phase: HackathonPhase;
+  durationMinutes: number;
+  phaseEndsInSeconds: number;
 }
 
-export interface TemplateCard {
-  templateId: string;
+export interface Agent {
+  agentId: string;
   name: string;
-  profile: string;
-  tags: string[];
-  tagOptions: string[];
+  role: AgentRole;
+  persona: string;
+  stack: string;
+  catchphrase: string;
+  teamId?: string;
+  location: '工位区' | '泡面咖啡角' | '天台' | '路演台' | '评委席';
+  intent: string;
 }
 
-export interface Act {
-  id: number;
-  seq: number;
-  type: ActType;
-  narrative: string;
-  chronicle: string;
-  involved: string[];
-  importance: number;
-}
-
-export interface Character {
-  charId: string;
+export interface Team {
+  teamId: string;
   name: string;
-  profile: string;
-  tags: string[];
-  type: 'human' | 'ai';
-  status: 'active' | 'leaving' | 'ended';
-  lastSeenAct: number;
+  memberIds: string[];
+  ideaId?: string;
+  currentForm: string;
+  progress: number;
+  currentBug: string;
+  pitch?: string;
+  review?: string;
+  rank?: number;
+}
+
+export interface Idea {
+  ideaId: string;
+  text: string;
+  investorName?: string;
+  email?: string;
+  receiptNo: string;
+  status: IdeaStatus;
+  teamId?: string;
+  currentForm: string;
+  progress: number;
+  currentBug: string;
+  review?: string;
+  rank?: number;
+  createdAt: number;
+}
+
+export interface WorldEvent {
+  eventId: number;
+  type: EventType;
+  ideaId?: string;
+  teamId?: string;
+  location: Agent['location'];
+  text: string;
+  createdAt: number;
 }
 
 export interface MockStoryState {
-  world: WorldState;
-  template: TemplateCard;
-  acts: Act[];
-  characters: Character[];
-  nextActId: number;
-  nextCharacterId: number;
-  legendIndex: number;
+  edition: Edition;
+  agents: Agent[];
+  teams: Team[];
+  ideas: Idea[];
+  events: WorldEvent[];
+  nextIdeaId: number;
+  nextEventId: number;
+  nowTick: number;
 }
 
-export interface JoinInput {
-  templateId: string;
-  edits?: {
-    name?: string;
-    tagSwap?: string;
-  };
+export interface IdeaInput {
+  text: string;
+  investorName?: string;
   email?: string;
 }
 
-export type JoinResult =
+export type SubmitIdeaResult =
   | {
       accepted: true;
-      charId: string;
-      name: string;
-      profile: string;
-      tags: string[];
-      firstActId: number;
+      ideaId: string;
+      receiptNo: string;
+      text: string;
+      investorName?: string;
     }
   | {
       accepted: false;
@@ -72,247 +94,402 @@ export type JoinResult =
       };
     };
 
-const TWIST_AT = 8;
-const REVEAL_AT = 20;
-const rejectedName = '这个名字被世界吞掉了,换一个吧';
-const sensitiveWords = ['暴力', '杀', '死', '血', '仇'];
+export interface IdeaTimelineItem {
+  key: 'accepted' | 'gossiped' | 'claimed' | 'developing' | 'pitch' | 'rank';
+  label: string;
+  detail: string;
+  reached: boolean;
+}
 
-const legends = [
+export interface IdeaStatusView {
+  ideaId: string;
+  receiptNo: string;
+  text: string;
+  investorName?: string;
+  status: IdeaStatus;
+  teamName?: string;
+  currentForm: string;
+  progress: number;
+  currentBug: string;
+  gossip: string[];
+  review?: string;
+  rank?: number;
+  timeline: IdeaTimelineItem[];
+}
+
+const rejectionMessage = '组委会认为这个点子过于超前,换一个吧';
+const sensitiveWords = ['黑掉', '攻击', '暴力', '杀', '血', '炸', '违法'];
+
+const seededAgents: Agent[] = [
   {
-    text: '昨夜,镇上所有的钟停在了同一秒。',
-    twist: '后来大家才发现,停住的不是钟,而是每个人藏起来的一句实话。',
-    reveal: '真相揭开:钟匠把全镇的秘密拧进发条,只为让迟到的道歉赶上今天。',
+    agentId: 'agent_01',
+    name: '后端仔·倔',
+    role: 'hacker',
+    persona: 'Rust 原教旨,认为所有 demo 都缺一个队列',
+    stack: 'Rust / SQLite',
+    catchphrase: '这个用 Rust 重写一遍就好了',
+    teamId: 'team_01',
+    location: '工位区',
+    intent: '想证明类型系统能救场',
   },
   {
-    text: '井底每天早晨都会准时寄出一封空白信。',
-    twist: '后来大家才发现,空白信遇到撒谎的人就会长出字。',
-    reveal: '真相揭开:井底住着一台旧打印机,它只会打印被大家假装忘记的愿望。',
+    agentId: 'agent_02',
+    name: 'PPT侠·嘴强',
+    role: 'hacker',
+    persona: '零代码路演专家,会把 bug 讲成战略',
+    stack: 'Slides / Figma',
+    catchphrase: 'demo 不重要,故事重要',
+    teamId: 'team_01',
+    location: '泡面咖啡角',
+    intent: '正在给项目改一个更融资的名字',
   },
   {
-    text: '集市上所有糖葫芦都指向北方。',
-    twist: '后来大家才发现,北方不是方向,是一位从没付钱的客人。',
-    reveal: '真相揭开:糖衣里封着失物招领处的罗盘,它想把每个人带回丢东西的那天。',
+    agentId: 'agent_03',
+    name: '前端猫·像素眼',
+    role: 'hacker',
+    persona: '会为 1px 的错位暂停全队开发',
+    stack: 'React / Motion',
+    catchphrase: '这不是动画,这是信任建设',
+    teamId: 'team_02',
+    location: '工位区',
+    intent: '准备把异常态做得像功能',
+  },
+  {
+    agentId: 'agent_04',
+    name: '算法师·玄',
+    role: 'hacker',
+    persona: '喜欢给简单问题套三层 embedding',
+    stack: 'Python / Vector DB',
+    catchphrase: '我们先做一个轻量多智能体框架',
+    teamId: 'team_02',
+    location: '天台',
+    intent: '在解释为什么召回率不背锅',
+  },
+  {
+    agentId: 'agent_05',
+    name: '运维哥·稳',
+    role: 'hacker',
+    persona: '总能在最后十分钟找到环境变量',
+    stack: 'Docker / Shell',
+    catchphrase: '先别动,我看下日志',
+    teamId: 'team_03',
+    location: '工位区',
+    intent: '想把所有服务塞进一个脚本',
+  },
+  {
+    agentId: 'agent_06',
+    name: '增长妹·狠',
+    role: 'hacker',
+    persona: '任何按钮都能解释成漏斗优化',
+    stack: 'Copy / Analytics',
+    catchphrase: '先让用户以为自己赢了',
+    teamId: 'team_03',
+    location: '泡面咖啡角',
+    intent: '正在寻找能上墙的数字',
+  },
+  {
+    agentId: 'judge_01',
+    name: '评委A·刀口',
+    role: 'judge',
+    persona: '专问商业闭环',
+    stack: 'VC / Product',
+    catchphrase: '谁会为这个付钱',
+    location: '评委席',
+    intent: '等一个能自圆其说的 demo',
+  },
+  {
+    agentId: 'judge_02',
+    name: '评委B·验收',
+    role: 'judge',
+    persona: '专戳可行性',
+    stack: 'Architecture / Security',
+    catchphrase: '现场跑一下',
+    location: '评委席',
+    intent: '寻找最诚实的失败',
   },
 ];
 
-export function createMockWorld(override: Partial<WorldState> = {}): MockStoryState {
-  const world: WorldState = {
-    legend: legends[0].text,
-    clueCount: 5,
-    nextTwistAt: TWIST_AT,
-    nextRevealAt: REVEAL_AT,
-    actSeq: 137,
-    ...override,
-  };
+export function createMockWorld(override: Partial<Edition> = {}): MockStoryState {
+  const ideas: Idea[] = [
+    makeIdea(1, '让冰箱替室友道歉', 'HK7-001', 'claimed', 'team_01', '会道歉的共享冰箱插件', 42, '冰箱只愿意用冷笑话道歉', '阿北'),
+    makeIdea(2, '把排队系统变成乐队', 'HK7-002', 'developing', 'team_02', '等待队列即兴合奏器', 58, '鼓点和叫号同时延迟三拍', '匿名投资人'),
+    makeIdea(3, '给会议纪要加情绪温度', 'HK7-003', 'pivoted', 'team_03', '会议情绪灭火器', 34, '低气压被识别成空调故障', 'Mira'),
+  ];
 
   return {
-    world,
-    template: {
-      templateId: 'tpl_tea_umbrella',
-      name: '纸伞阿茶',
-      profile: '总说自己只是路过,但每次路过都会顺手拆掉一个谜团。',
-      tags: ['嘴快', '护短', '怕冷'],
-      tagOptions: ['嘴快', '护短', '怕冷', '嘴硬', '会装', '爱捡破烂'],
+    edition: {
+      no: 7,
+      phase: 'early_dev',
+      durationMinutes: 45,
+      phaseEndsInSeconds: 720,
+      ...override,
     },
-    acts: [
+    agents: seededAgents.map((agent) => ({ ...agent })),
+    teams: [
       {
-        id: 135,
-        seq: 135,
-        type: 'act',
-        narrative: '煎饼侠·王在钟楼下发现一只倒走的麻雀,它每退一步,地砖就吐出一枚昨天的瓜子壳。',
-        chronicle: '钟楼下出现倒走麻雀。',
-        involved: ['c_01'],
-        importance: 4,
+        teamId: 'team_01',
+        name: 'Null Pointer Club',
+        memberIds: ['agent_01', 'agent_02'],
+        ideaId: 'idea_001',
+        currentForm: ideas[0].currentForm,
+        progress: ideas[0].progress,
+        currentBug: ideas[0].currentBug,
       },
       {
-        id: 136,
-        seq: 136,
-        type: 'beat',
-        narrative: '小满把停摆的怀表泡进豆浆,表针竟然开始指向每个正在憋笑的人。',
-        chronicle: '豆浆让怀表重新发声。',
-        involved: ['c_02', 'c_03'],
-        importance: 3,
+        teamId: 'team_02',
+        name: 'Demo Driven Lab',
+        memberIds: ['agent_03', 'agent_04'],
+        ideaId: 'idea_002',
+        currentForm: ideas[1].currentForm,
+        progress: ideas[1].progress,
+        currentBug: ideas[1].currentBug,
       },
       {
-        id: 137,
-        seq: 137,
-        type: 'act',
-        narrative: '星图修士宣布所有钟声都押错了韵,于是全镇钟楼被迫临时参加诗歌朗诵。',
-        chronicle: '钟楼被卷入诗歌朗诵。',
-        involved: ['c_04'],
-        importance: 4,
-      },
-    ],
-    characters: [
-      {
-        charId: 'c_01',
-        name: '煎饼侠·王',
-        profile: '把摊饼铲当祖传法器,坚称所有谜题都能加葱解决。',
-        tags: ['莽', '馋', '讲义气'],
-        type: 'human',
-        status: 'active',
-        lastSeenAct: 135,
-      },
-      {
-        charId: 'c_02',
-        name: '小满',
-        profile: '全镇最年轻的钟表修理工,但只修不准的表。',
-        tags: ['轴', '手巧', '嘴硬'],
-        type: 'ai',
-        status: 'active',
-        lastSeenAct: 136,
-      },
-      {
-        charId: 'c_03',
-        name: '梅老板',
-        profile: '豆浆摊老板,能从泡沫形状判断今天谁会迟到。',
-        tags: ['稳', '八卦', '会装'],
-        type: 'human',
-        status: 'active',
-        lastSeenAct: 136,
-      },
-      {
-        charId: 'c_04',
-        name: '星图修士',
-        profile: '把星图画在账本背面,欠账从不还,预言倒是很准。',
-        tags: ['神秘', '欠账', '认真'],
-        type: 'ai',
-        status: 'active',
-        lastSeenAct: 137,
+        teamId: 'team_03',
+        name: 'Last Minute Angels',
+        memberIds: ['agent_05', 'agent_06'],
+        ideaId: 'idea_003',
+        currentForm: ideas[2].currentForm,
+        progress: ideas[2].progress,
+        currentBug: ideas[2].currentBug,
       },
     ],
-    nextActId: 140,
-    nextCharacterId: 5,
-    legendIndex: 0,
+    ideas,
+    events: [
+      makeEvent(1, 'gossip', 'idea_001', 'team_01', '泡面咖啡角', 'PPT侠·嘴强听说「让冰箱替室友道歉」可能比社交产品更诚实'),
+      makeEvent(2, 'progress', 'idea_002', 'team_02', '工位区', 'Demo Driven Lab 把叫号声接进节拍器,进度推进到 58%'),
+      makeEvent(3, 'bug', 'idea_003', 'team_03', '天台', 'Last Minute Angels 发现会议越沉默,温度计越自信'),
+    ],
+    nextIdeaId: 4,
+    nextEventId: 4,
+    nowTick: 1,
   };
 }
 
-export function joinMockWorld(world: MockStoryState, input: JoinInput): JoinResult {
-  if (input.templateId !== world.template.templateId) {
-    return { accepted: false, error: { code: 'REJECTED', message: rejectedName } };
+export function submitIdeaMockWorld(world: MockStoryState, input: IdeaInput): SubmitIdeaResult {
+  const text = input.text.trim();
+  if (!isValidIdea(text)) {
+    return { accepted: false, error: { code: 'REJECTED', message: rejectionMessage } };
   }
 
-  const editedName = input.edits?.name?.trim();
-  if (editedName && !isValidName(editedName)) {
-    return { accepted: false, error: { code: 'REJECTED', message: rejectedName } };
-  }
-
-  const charId = `c_${String(world.nextCharacterId).padStart(2, '0')}`;
-  world.nextCharacterId += 1;
-  const tags = applyTagSwap(world.template.tags, world.template.tagOptions, input.edits?.tagSwap);
-  const character: Character = {
-    charId,
-    name: editedName || world.template.name,
-    profile: world.template.profile,
-    tags,
-    type: 'human',
-    status: 'active',
-    lastSeenAct: world.world.actSeq,
+  const ideaNumber = world.nextIdeaId;
+  const ideaId = `idea_${String(ideaNumber).padStart(3, '0')}`;
+  const receiptNo = `HK${world.edition.no}-${String(ideaNumber).padStart(3, '0')}`;
+  const idea: Idea = {
+    ideaId,
+    text,
+    investorName: input.investorName?.trim() || undefined,
+    email: input.email?.trim() || undefined,
+    receiptNo,
+    status: 'pooled',
+    currentForm: text,
+    progress: 0,
+    currentBug: '等待 AI 队伍第一次碰撞',
+    createdAt: world.nowTick,
   };
-  world.characters.push(character);
-  const act = appendAct(world, {
-    type: 'act',
-    narrative: `${character.name}一脚踩进${world.world.legend}的传闻里,刚抬头就撞上了@煎饼侠·王的命运。两人决定先把停住的钟当成煎饼模具研究一下。`,
-    chronicle: `${character.name}入场,钟声多出一枚脚印。`,
-    involved: [charId],
-    importance: 4,
-  });
-  character.lastSeenAct = act.seq;
-  advanceClue(world, [charId]);
+
+  world.ideas.push(idea);
+  world.nextIdeaId += 1;
+  addEvent(world, 'accepted', ideaId, undefined, '评委席', `组委会受理新 idea:「${text}」`);
 
   return {
     accepted: true,
-    charId,
-    name: character.name,
-    profile: character.profile,
-    tags,
-    firstActId: act.id,
+    ideaId,
+    receiptNo,
+    text,
+    investorName: idea.investorName,
   };
 }
 
-export function tickMockWorld(world: MockStoryState, hint = '风把一张没有署名的收据吹到钟楼门口。'): void {
-  const involved = pickColdCharacters(world, 3).map((character) => character.charId);
-  appendAct(world, {
-    type: 'beat',
-    narrative: `${involved.map((id) => characterName(world, id)).join('、')}撞见了新线索: ${hint} 他们围着“${world.world.legend}”争了半天,最后一致认为先找个会修锅的人。`,
-    chronicle: `节拍幕: ${hint}`,
-    involved,
-    importance: 3,
-  });
-  advanceClue(world, involved);
-}
+export function tickMockWorld(world: MockStoryState, seconds = 25): void {
+  world.nowTick += 1;
+  world.edition.phaseEndsInSeconds = Math.max(0, world.edition.phaseEndsInSeconds - seconds);
 
-function appendAct(
-  world: MockStoryState,
-  act: Omit<Act, 'id' | 'seq'>,
-): Act {
-  world.world.actSeq += 1;
-  const created: Act = {
-    id: world.nextActId,
-    seq: world.world.actSeq,
-    ...act,
-  };
-  world.nextActId += 1;
-  world.acts.push(created);
-  for (const charId of created.involved) {
-    const character = world.characters.find((item) => item.charId === charId);
-    if (character) {
-      character.lastSeenAct = created.seq;
-    }
-  }
-  return created;
-}
-
-function advanceClue(world: MockStoryState, involved: string[]): void {
-  world.world.clueCount += 1;
-  const legend = legends[world.legendIndex % legends.length];
-  if (world.world.clueCount === REVEAL_AT) {
-    appendAct(world, {
-      type: 'reveal',
-      narrative: legend.reveal,
-      chronicle: '真相公告贴满钟楼。',
-      involved,
-      importance: 5,
-    });
-    world.legendIndex = (world.legendIndex + 1) % legends.length;
-    world.world.legend = legends[world.legendIndex].text;
-    world.world.clueCount = 0;
+  const nextPooled = world.ideas.find((idea) => idea.status === 'pooled');
+  if (nextPooled) {
+    const team = chooseTeam(world);
+    nextPooled.status = 'claimed';
+    nextPooled.teamId = team.teamId;
+    nextPooled.currentForm = shapeIdea(nextPooled.text, team.name);
+    nextPooled.progress = 12 + (world.nowTick % 9);
+    nextPooled.currentBug = makeBug(nextPooled.text, team.name);
+    team.ideaId = nextPooled.ideaId;
+    team.currentForm = nextPooled.currentForm;
+    team.progress = nextPooled.progress;
+    team.currentBug = nextPooled.currentBug;
+    addEvent(world, 'gossip', nextPooled.ideaId, team.teamId, '泡面咖啡角', `${team.name}听说有人投了「${nextPooled.text}」,决定先吵三分钟`);
+    addEvent(world, 'claimed', nextPooled.ideaId, team.teamId, '工位区', `${team.name}认领「${nextPooled.text}」并改造成「${nextPooled.currentForm}」`);
+    addEvent(world, 'bug', nextPooled.ideaId, team.teamId, '工位区', `${team.name}遇到 bug: ${nextPooled.currentBug}`);
     return;
   }
 
-  if (world.world.clueCount % TWIST_AT === 0) {
-    world.world.legend = legend.twist;
-    appendAct(world, {
-      type: 'twist',
-      narrative: `${legend.twist} ${involved.map((id) => characterName(world, id)).join('、')}同时假装早就知道。`,
-      chronicle: '传说转折,谜题换了个姿势。',
-      involved,
-      importance: 5,
-    });
+  for (const team of world.teams) {
+    if (!team.ideaId) {
+      continue;
+    }
+    const idea = world.ideas.find((item) => item.ideaId === team.ideaId);
+    if (!idea || idea.status === 'awarded') {
+      continue;
+    }
+    const nextProgress = Math.min(99, team.progress + 3 + (world.nowTick % 5));
+    team.progress = nextProgress;
+    idea.progress = nextProgress;
+    idea.status = nextProgress >= 72 ? 'developing' : idea.status;
+    if (world.nowTick % 2 === 0) {
+      team.currentBug = makeBug(idea.text, team.name);
+      idea.currentBug = team.currentBug;
+      addEvent(world, 'progress', idea.ideaId, team.teamId, '工位区', `${team.name}把「${idea.currentForm}」推进到 ${nextProgress}%`);
+    }
   }
 }
 
-function pickColdCharacters(world: MockStoryState, count: number): Character[] {
-  return [...world.characters]
-    .filter((character) => character.status === 'active')
-    .sort((left, right) => left.lastSeenAct - right.lastSeenAct)
-    .slice(0, count);
-}
-
-function characterName(world: MockStoryState, charId: string): string {
-  return world.characters.find((character) => character.charId === charId)?.name ?? charId;
-}
-
-function applyTagSwap(tags: string[], options: string[], tagSwap?: string): string[] {
-  if (!tagSwap || !options.includes(tagSwap) || tags.includes(tagSwap)) {
-    return [...tags];
+export function getIdeaStatus(world: MockStoryState, ideaId: string): IdeaStatusView {
+  const idea = world.ideas.find((item) => item.ideaId === ideaId);
+  if (!idea) {
+    return {
+      ideaId,
+      receiptNo: 'UNKNOWN',
+      text: '未找到 idea',
+      status: 'carried_over',
+      currentForm: '等待下一届',
+      progress: 0,
+      currentBug: '没有可追踪记录',
+      gossip: [],
+      timeline: buildTimeline(undefined, []),
+    };
   }
-  return [tagSwap, ...tags.slice(1)];
+
+  const team = idea.teamId ? world.teams.find((item) => item.teamId === idea.teamId) : undefined;
+  const events = world.events.filter((event) => event.ideaId === idea.ideaId);
+  return {
+    ideaId: idea.ideaId,
+    receiptNo: idea.receiptNo,
+    text: idea.text,
+    investorName: idea.investorName,
+    status: idea.status,
+    teamName: team?.name,
+    currentForm: team?.currentForm ?? idea.currentForm,
+    progress: team?.progress ?? idea.progress,
+    currentBug: team?.currentBug ?? idea.currentBug,
+    gossip: events.filter((event) => event.type === 'gossip').map((event) => event.text),
+    review: idea.review,
+    rank: idea.rank,
+    timeline: buildTimeline(idea, events),
+  };
 }
 
-function isValidName(name: string): boolean {
-  if (name.length > 8) {
+function makeIdea(
+  index: number,
+  text: string,
+  receiptNo: string,
+  status: IdeaStatus,
+  teamId: string,
+  currentForm: string,
+  progress: number,
+  currentBug: string,
+  investorName?: string,
+): Idea {
+  return {
+    ideaId: `idea_${String(index).padStart(3, '0')}`,
+    text,
+    investorName,
+    receiptNo,
+    status,
+    teamId,
+    currentForm,
+    progress,
+    currentBug,
+    createdAt: 0,
+  };
+}
+
+function makeEvent(
+  eventId: number,
+  type: EventType,
+  ideaId: string | undefined,
+  teamId: string | undefined,
+  location: Agent['location'],
+  text: string,
+): WorldEvent {
+  return { eventId, type, ideaId, teamId, location, text, createdAt: eventId };
+}
+
+function addEvent(
+  world: MockStoryState,
+  type: EventType,
+  ideaId: string | undefined,
+  teamId: string | undefined,
+  location: Agent['location'],
+  text: string,
+): void {
+  world.events.push(makeEvent(world.nextEventId, type, ideaId, teamId, location, text));
+  world.nextEventId += 1;
+}
+
+function chooseTeam(world: MockStoryState): Team {
+  return [...world.teams].sort((a, b) => a.progress - b.progress)[0] ?? world.teams[0];
+}
+
+function shapeIdea(text: string, teamName: string): string {
+  const suffix = teamName.includes('Demo') ? '现场可演示版' : teamName.includes('Null') ? '低延迟插件' : '增长闭环工具';
+  return `${text}${suffix}`;
+}
+
+function makeBug(text: string, teamName: string): string {
+  const bugPool = [
+    `${text}的按钮只在评委走近时消失`,
+    `${teamName}把测试数据误当融资故事`,
+    `${text}的通知每次都提前庆祝失败`,
+    `${teamName}发现 demo 成功时日志反而沉默`,
+  ];
+  return bugPool[(text.length + teamName.length) % bugPool.length];
+}
+
+function buildTimeline(idea: Idea | undefined, events: WorldEvent[]): IdeaTimelineItem[] {
+  const has = (type: EventType) => events.some((event) => event.type === type);
+  return [
+    {
+      key: 'accepted',
+      label: '受理',
+      detail: idea ? `编号 ${idea.receiptNo}` : '等待受理',
+      reached: Boolean(idea),
+    },
+    {
+      key: 'gossiped',
+      label: '被议论',
+      detail: has('gossip') ? '泡面咖啡角已经传开' : '等待第一次走廊八卦',
+      reached: has('gossip'),
+    },
+    {
+      key: 'claimed',
+      label: '被认领',
+      detail: idea?.teamId ? 'AI 队伍已把它拖进工位区' : '等待队伍下手',
+      reached: Boolean(idea?.teamId),
+    },
+    {
+      key: 'developing',
+      label: '开发中',
+      detail: idea ? `进度 ${idea.progress}%` : '等待进度',
+      reached: Boolean(idea && idea.progress > 0),
+    },
+    {
+      key: 'pitch',
+      label: '路演',
+      detail: has('pitch') ? '已经登台' : '等待被讲成一个故事',
+      reached: has('pitch') || idea?.status === 'presented' || idea?.status === 'awarded',
+    },
+    {
+      key: 'rank',
+      label: '名次',
+      detail: idea?.rank ? `第 ${idea.rank} 名` : '等待评委毒打',
+      reached: Boolean(idea?.rank),
+    },
+  ];
+}
+
+function isValidIdea(text: string): boolean {
+  if (text.length === 0 || text.length > 30) {
     return false;
   }
-  return !sensitiveWords.some((word) => name.includes(word));
+  return !sensitiveWords.some((word) => text.includes(word));
 }
