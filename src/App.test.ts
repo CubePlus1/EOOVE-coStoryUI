@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createMockWorld } from './mock/story';
-import { buildBookPages } from './App';
+import { buildBookPages, clampBookSheet, sheetDepth } from './App';
 
 describe('screen book pagination', () => {
   it('splits repair stories into book pages that can auto flip', () => {
@@ -14,5 +14,17 @@ describe('screen book pagination', () => {
     });
     expect(pages.some((page) => page.kind === 'rule')).toBe(true);
     expect(pages.every((page) => page.lines.join('').length <= 120)).toBe(true);
+  });
+
+  it('clamps free page turning by physical sheet count', () => {
+    expect(clampBookSheet(-2, 5)).toBe(0);
+    expect(clampBookSheet(3, 5)).toBe(3);
+    expect(clampBookSheet(9, 5)).toBe(5);
+  });
+
+  it('keeps the current spread highest in the sheet stack', () => {
+    expect(sheetDepth(3, 3)).toBe(0);
+    expect(sheetDepth(2, 3)).toBe(-0.55);
+    expect(sheetDepth(4, 3)).toBe(-0.55);
   });
 });

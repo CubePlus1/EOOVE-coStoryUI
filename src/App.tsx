@@ -295,26 +295,49 @@ function CompanionList({ members }: { members: BatchView['members'] }) {
 }
 
 function RepairScreen({ story }: { story: MockStoryState }) {
-  const [pageIndex, setPageIndex] = useState(0);
+  const [flipped, setFlipped] = useState(0);
   const ledger = getRepairLedger(story);
   const pages = useMemo(() => buildBookPages(story.stories, story.rules), [story.rules, story.stories]);
-  const safePageIndex = pages.length > 0 ? pageIndex % pages.length : 0;
-  const spreadStart = Math.floor(safePageIndex / 2) * 2;
-  const leftPage = pages[spreadStart];
-  const rightPage = pages[spreadStart + 1];
+  const sheetCount = Math.ceil(pages.length / 2);
+  const currentFace = Math.min(flipped * 2, Math.max(0, pages.length - 1));
 
   useEffect(() => {
-    if (pageIndex >= pages.length) {
-      setPageIndex(0);
+    if (flipped > sheetCount) {
+      setFlipped(sheetCount);
     }
-  }, [pageIndex, pages.length]);
+  }, [flipped, sheetCount]);
 
   useEffect(() => {
     const interval = window.setInterval(() => {
-      setPageIndex((index) => (pages.length <= 1 ? 0 : (index + 1) % pages.length));
-    }, 4200);
+      setFlipped((value) => (sheetCount <= 1 ? 0 : (value + 1) % (sheetCount + 1)));
+    }, 5200);
     return () => window.clearInterval(interval);
-  }, [pages.length]);
+  }, [sheetCount]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'ArrowRight' || event.key === 'PageDown' || event.key === ' ') {
+        event.preventDefault();
+        setFlipped((value) => clampBookSheet(value + 1, sheetCount));
+      }
+      if (event.key === 'ArrowLeft' || event.key === 'PageUp') {
+        event.preventDefault();
+        setFlipped((value) => clampBookSheet(value - 1, sheetCount));
+      }
+      if (event.key === 'Home') {
+        setFlipped(0);
+      }
+      if (event.key === 'End') {
+        setFlipped(sheetCount);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [sheetCount]);
+
+  function flipTo(target: number) {
+    setFlipped(clampBookSheet(target, sheetCount));
+  }
 
   return (
     <section className={`repair-screen ${ledger.isFinale ? 'finale' : ''}`}>
@@ -327,16 +350,50 @@ function RepairScreen({ story }: { story: MockStoryState }) {
       </header>
       <div className="screen-book-layout">
         <section className="screen-book-scene" aria-label="EchoLog 自动书写书籍">
-          <div className="screen-book">
+          <div
+            className="screen-book"
+            onWheel={(event) => {
+              if (Math.abs(event.deltaY) < 12 && Math.abs(event.deltaX) < 12) {
+                return;
+              }
+              event.deltaY > 0 || event.deltaX > 0 ? flipTo(flipped + 1) : flipTo(flipped - 1);
+            }}
+          >
             <div className="screen-book-spine" aria-hidden="true" />
-            <BookLeaf page={leftPage} side="left" />
-            <BookLeaf page={rightPage} side="right" />
-            <motion.div
-              animate={{ rotateY: safePageIndex % 2 === 0 ? 0 : -162 }}
-              className="turning-leaf"
-              key={safePageIndex}
-              transition={{ duration: 1.1, ease: [0.16, 1, 0.3, 1] }}
+            <div className="screen-book-edge left" aria-hidden="true" />
+            <div className="screen-book-edge right" aria-hidden="true" />
+            <div className="screen-pages">
+              {Array.from({ length: sheetCount }, (_, index) => (
+                <ScreenSheet
+                  back={pages[index * 2 + 1]}
+                  current={flipped}
+                  flipped={index < flipped}
+                  front={pages[index * 2]}
+                  index={index}
+                  key={index}
+                  total={sheetCount}
+                />
+              ))}
+            </div>
+            <button
+              aria-label="前页"
+              className="book-hit-zone prev"
+              disabled={flipped === 0}
+              type="button"
+              onClick={() => flipTo(flipped - 1)}
             />
+            <button
+              aria-label="后页"
+              className="book-hit-zone next"
+              disabled={flipped === sheetCount}
+              type="button"
+              onClick={() => flipTo(flipped + 1)}
+            />
+          </div>
+          <div className="screen-book-controls">
+            <button disabled={flipped === 0} type="button" onClick={() => flipTo(flipped - 1)}>前页</button>
+            <span>{flipped} / {sheetCount} 张</span>
+            <button disabled={flipped === sheetCount} type="button" onClick={() => flipTo(flipped + 1)}>后页</button>
           </div>
         </section>
         <aside className="rule-ledger">
@@ -347,13 +404,34 @@ function RepairScreen({ story }: { story: MockStoryState }) {
         </aside>
       </div>
       <footer className="screen-foot">
-        <span>文字持续书写 · 页面满后自动翻页 · 当前 {safePageIndex + 1} / {Math.max(pages.length, 1)} 页</span>
+        <span>文字持续书写 · 满页自动翻页 · 当前面 {currentFace + 1} / {Math.max(pages.length, 1)}</span>
       </footer>
     </section>
   );
 }
 
-function BookLeaf({ page, side }: { page?: BookPage; side: 'left' | 'right' }) {
+function ScreenSheet({ back, current, flipped, front, index, total }: {
+  back?: BookPage;
+  current: number;
+  flipped: boolean;
+  front?: BookPage;
+  index: number;
+  total: number;
+}) {
+  const zIndex = flipped ? index + 1 : total - index;
+  const depth = sheetDepth(index, current);
+  return (
+    <div
+      className={`screen-sheet ${flipped ? 'flipped' : ''}`}
+      style={{ zIndex, '--sheet-depth': `${depth}px` } as React.CSSProperties}
+    >
+      <BookLeaf page={front} side="front" />
+      <BookLeaf page={back} side="back" />
+    </div>
+  );
+}
+
+function BookLeaf({ page, side }: { page?: BookPage; side: 'front' | 'back' }) {
   return (
     <article className={`book-leaf-screen ${side}`}>
       {page ? (
@@ -457,6 +535,15 @@ export function buildBookPages(stories: RepairStory[], rules: RepairRule[], maxC
     });
   }
   return pages;
+}
+
+export function clampBookSheet(target: number, sheetCount: number): number {
+  return Math.max(0, Math.min(sheetCount, target));
+}
+
+export function sheetDepth(index: number, current: number): number {
+  const distance = Math.abs(index - current);
+  return distance === 0 ? 0 : distance * -0.55;
 }
 
 function chunkText(text: string, maxChars: number): string[] {
