@@ -1,24 +1,31 @@
 import { useEffect, useMemo, useState } from 'react';
-import { MonitorUp, ScrollText, Sparkles, Stamp, UserRoundPen } from 'lucide-react';
+import { MonitorUp, ScrollText, Stamp, UserRoundPen } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   type BatchView,
   type Character,
   type JoinResult,
   type MockStoryState,
+  type RepairRule,
   type RepairStory,
   createMockWorld,
   getBatchStatus,
   joinMockWorld,
   tickMockWorld,
 } from './mock/story';
-import { getRepairLedger, getWallStoryEntries } from './view-model/storyEntries';
+import { getRepairLedger } from './view-model/storyEntries';
 
 type ViewMode = 'phone' | 'screen' | 'card';
 type PhonePhase = 'draw' | 'gathering' | 'story';
 
 const brandTitle = 'EchoLog';
 const brandSub = 'Cosmic Repair Log';
+
+export interface BookPage {
+  kind: 'title' | 'segment' | 'rule';
+  lines: string[];
+  storyId: number;
+}
 
 export function App() {
   const [view, setView] = useState<ViewMode>(() => initialViewMode());
@@ -288,10 +295,27 @@ function CompanionList({ members }: { members: BatchView['members'] }) {
 }
 
 function RepairScreen({ story }: { story: MockStoryState }) {
+  const [pageIndex, setPageIndex] = useState(0);
   const ledger = getRepairLedger(story);
-  const entries = getWallStoryEntries(story, 10);
-  const active = entries.at(-1);
-  const cracks = Array.from({ length: ledger.total }, (_, index) => index < ledger.repaired);
+  const pages = useMemo(() => buildBookPages(story.stories, story.rules), [story.rules, story.stories]);
+  const safePageIndex = pages.length > 0 ? pageIndex % pages.length : 0;
+  const spreadStart = Math.floor(safePageIndex / 2) * 2;
+  const leftPage = pages[spreadStart];
+  const rightPage = pages[spreadStart + 1];
+
+  useEffect(() => {
+    if (pageIndex >= pages.length) {
+      setPageIndex(0);
+    }
+  }, [pageIndex, pages.length]);
+
+  useEffect(() => {
+    const interval = window.setInterval(() => {
+      setPageIndex((index) => (pages.length <= 1 ? 0 : (index + 1) % pages.length));
+    }, 4200);
+    return () => window.clearInterval(interval);
+  }, [pages.length]);
+
   return (
     <section className={`repair-screen ${ledger.isFinale ? 'finale' : ''}`}>
       <header className="screen-head">
@@ -301,34 +325,20 @@ function RepairScreen({ story }: { story: MockStoryState }) {
         </div>
         <RepairTicker ledger={ledger} />
       </header>
-      <div className="scroll-stage">
-        <div className="ancient-scroll">
-          <div className="crack-map" aria-hidden="true">
-            {cracks.map((done, index) => (
-              <span className={done ? 'mended' : ''} key={index} style={{ '--crack-index': index } as React.CSSProperties} />
-            ))}
+      <div className="screen-book-layout">
+        <section className="screen-book-scene" aria-label="EchoLog 自动书写书籍">
+          <div className="screen-book">
+            <div className="screen-book-spine" aria-hidden="true" />
+            <BookLeaf page={leftPage} side="left" />
+            <BookLeaf page={rightPage} side="right" />
+            <motion.div
+              animate={{ rotateY: safePageIndex % 2 === 0 ? 0 : -162 }}
+              className="turning-leaf"
+              key={safePageIndex}
+              transition={{ duration: 1.1, ease: [0.16, 1, 0.3, 1] }}
+            />
           </div>
-          <motion.article className="repair-report" key={active?.id} initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }}>
-            <div className="report-label">修复报告 {active?.id ?? 0}</div>
-            <h2>{active?.incident}</h2>
-            <div className="ink-lines">
-              {active?.segments.map((segment) => (
-                <p key={segment.text}>{segment.text}</p>
-              ))}
-            </div>
-            <div className="screen-rule">
-              <Sparkles size={18} />
-              {active?.rule}
-            </div>
-          </motion.article>
-          <div className="stamp-field">
-            {active?.members.map((member) => (
-              <span className={member.type === 'human' ? 'human' : ''} key={member.charId}>
-                {member.name.slice(0, 2)}
-              </span>
-            ))}
-          </div>
-        </div>
+        </section>
         <aside className="rule-ledger">
           <div className="ledger-title">朱批规则账本</div>
           {ledger.rules.map((rule) => (
@@ -337,9 +347,41 @@ function RepairScreen({ story }: { story: MockStoryState }) {
         </aside>
       </div>
       <footer className="screen-foot">
-        <span>金线沿裂纹游走 · 分段补写 · 印章落款</span>
+        <span>文字持续书写 · 页面满后自动翻页 · 当前 {safePageIndex + 1} / {Math.max(pages.length, 1)} 页</span>
       </footer>
     </section>
+  );
+}
+
+function BookLeaf({ page, side }: { page?: BookPage; side: 'left' | 'right' }) {
+  return (
+    <article className={`book-leaf-screen ${side}`}>
+      {page ? (
+        <motion.div className="book-writing" key={`${page.storyId}-${page.kind}-${page.lines.join('')}`} initial="hidden" animate="show">
+          <div className="report-label">
+            {page.kind === 'rule' ? '朱批' : `修复报告 ${page.storyId}`}
+          </div>
+          {page.lines.map((line, index) => (
+            <motion.p
+              custom={index}
+              key={`${line}-${index}`}
+              variants={{
+                hidden: { opacity: 0, clipPath: 'inset(0 100% 0 0)' },
+                show: (lineIndex: number) => ({
+                  opacity: 1,
+                  clipPath: 'inset(0 0% 0 0)',
+                  transition: { delay: lineIndex * 0.36, duration: 0.82, ease: [0.16, 1, 0.3, 1] },
+                }),
+              }}
+            >
+              {line}
+            </motion.p>
+          ))}
+        </motion.div>
+      ) : (
+        <div className="book-writing empty" />
+      )}
+    </article>
   );
 }
 
@@ -381,6 +423,48 @@ function cloneStory(story: MockStoryState): MockStoryState {
     })),
     batches: story.batches.map((batch) => ({ ...batch, members: [...batch.members] })),
   };
+}
+
+export function buildBookPages(stories: RepairStory[], rules: RepairRule[], maxChars = 112): BookPage[] {
+  const pages: BookPage[] = [];
+  for (const story of stories) {
+    pages.push({
+      kind: 'title',
+      storyId: story.id,
+      lines: [`修复报告 ${story.id}`, story.incident],
+    });
+    for (const segment of story.segments) {
+      for (const chunk of chunkText(segment.text, maxChars)) {
+        pages.push({
+          kind: 'segment',
+          storyId: story.id,
+          lines: [chunk],
+        });
+      }
+    }
+    pages.push({
+      kind: 'rule',
+      storyId: story.id,
+      lines: ['新宇宙规则', story.rule],
+    });
+  }
+  const latestRules = rules.slice(-3);
+  if (latestRules.length > 0) {
+    pages.push({
+      kind: 'rule',
+      storyId: stories.at(-1)?.id ?? 0,
+      lines: ['规则账本', ...latestRules.map((rule) => rule.text)],
+    });
+  }
+  return pages;
+}
+
+function chunkText(text: string, maxChars: number): string[] {
+  const chunks: string[] = [];
+  for (let index = 0; index < text.length; index += maxChars) {
+    chunks.push(text.slice(index, index + maxChars));
+  }
+  return chunks.length > 0 ? chunks : [''];
 }
 
 const pageMotion = {

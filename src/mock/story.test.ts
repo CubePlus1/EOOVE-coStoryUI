@@ -30,6 +30,9 @@ describe('mock story engine v3 repair-zone batch model', () => {
     });
     expect(Object.keys(story)).not.toContain(['a', 'c', 't', 's'].join(''));
     expect(Object.keys(story.world)).toEqual(['phase', 'repairCount', 'finaleTarget']);
+    expect(JSON.stringify(story)).not.toContain(['煎', '饼', '侠'].join(''));
+    expect(JSON.stringify(story)).not.toContain(['摊', '饼', '铲'].join(''));
+    expect(JSON.stringify(story)).not.toContain(['小', '满', '和', '梅', '老', '板'].join(''));
   });
 
   it('joins into a gathering batch and exposes live companions before story completion', () => {

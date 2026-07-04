@@ -408,7 +408,7 @@ input:focus-visible {
   color: var(--paper);
 }
 
-.scroll-stage {
+.screen-book-layout {
   display: grid;
   flex: 1;
   min-height: 0;
@@ -417,118 +417,133 @@ input:focus-visible {
   padding-top: 1rem;
 }
 
-.ancient-scroll {
-  position: relative;
+.screen-book-scene {
+  display: grid;
   min-height: 0;
+  place-items: center;
+  perspective: 2200px;
+}
+
+.screen-book {
+  position: relative;
+  display: grid;
+  width: min(74vw, 1120px);
+  height: min(62vh, 650px);
+  grid-template-columns: 1fr 1fr;
+  transform: rotateX(9deg) rotateY(-4deg);
+  transform-style: preserve-3d;
+}
+
+.screen-book::before {
+  position: absolute;
+  inset: 2% 1%;
+  border-radius: 18px;
+  background: linear-gradient(90deg, #3b2517, #6c4425 48%, #3b2517);
+  box-shadow: 0 42px 90px rgba(0, 0, 0, 0.5);
+  content: '';
+  transform: translateZ(-34px);
+}
+
+.screen-book-spine {
+  position: absolute;
+  z-index: 4;
+  top: -2%;
+  bottom: -2%;
+  left: 50%;
+  width: 28px;
+  border-radius: 10px;
+  background: linear-gradient(90deg, #3a2415, #9b7440 48%, #3a2415);
+  transform: translateX(-50%) translateZ(18px);
+}
+
+.book-leaf-screen {
+  position: relative;
   overflow: hidden;
-  border-radius: 8px;
+  color: var(--ink);
   background:
-    radial-gradient(80% 30% at 50% 0%, rgba(255, 255, 255, 0.22), transparent),
-    repeating-linear-gradient(90deg, rgba(96, 77, 57, 0.045) 0 1px, transparent 1px 44px),
-    linear-gradient(90deg, #d5b77a 0 4%, var(--paper) 11% 89%, #d5b77a 96% 100%);
-  box-shadow: inset 0 0 80px rgba(80, 45, 12, 0.26), 0 30px 90px rgba(0, 0, 0, 0.35);
+    radial-gradient(130% 100% at 0% 50%, rgba(0, 0, 0, 0.12), transparent 32%),
+    repeating-linear-gradient(0deg, transparent 0 30px, rgba(96, 77, 57, 0.045) 30px 31px),
+    linear-gradient(112deg, var(--paper) 0%, #efe0bd 58%, #dec48c 100%);
+  box-shadow:
+    inset 0 0 70px rgba(122, 84, 38, 0.18),
+    0 24px 54px rgba(0, 0, 0, 0.28);
+  transform: translateZ(26px);
 }
 
-.crack-map {
+.book-leaf-screen.left {
+  border-radius: 18px 4px 4px 18px;
+  transform-origin: right center;
+}
+
+.book-leaf-screen.right {
+  border-radius: 4px 18px 18px 4px;
+  transform-origin: left center;
+}
+
+.book-leaf-screen.right::before,
+.book-leaf-screen.left::before {
   position: absolute;
-  inset: 7% 8%;
+  inset: 0;
   pointer-events: none;
-}
-
-.crack-map span {
-  position: absolute;
-  top: calc(7% + (var(--crack-index) % 5) * 17%);
-  left: calc(6% + (var(--crack-index) % 10) * 8.6%);
-  width: 70px;
-  height: 160px;
-  border-left: 3px solid rgba(54, 36, 20, 0.28);
-  transform: rotate(calc(-24deg + var(--crack-index) * 7deg));
-}
-
-.crack-map span::after {
-  position: absolute;
-  top: 36px;
-  left: -16px;
-  width: 40px;
-  height: 70px;
-  border-left: 2px solid currentColor;
-  border-bottom: 2px solid currentColor;
-  color: rgba(54, 36, 20, 0.2);
   content: '';
 }
 
-.crack-map span.mended {
-  border-left-color: var(--gold-hot);
-  box-shadow: 0 0 18px rgba(240, 201, 90, 0.84);
+.book-leaf-screen.left::before {
+  background: linear-gradient(90deg, transparent 70%, rgba(0, 0, 0, 0.13));
 }
 
-.crack-map span.mended::after {
-  color: var(--gold-hot);
+.book-leaf-screen.right::before {
+  background: linear-gradient(90deg, rgba(0, 0, 0, 0.12), transparent 28%);
 }
 
-.repair-report {
+.turning-leaf {
   position: absolute;
-  top: 13%;
-  left: 12%;
-  width: min(700px, 62%);
-  color: var(--ink);
+  z-index: 8;
+  top: 0;
+  right: 0;
+  width: 50%;
+  height: 100%;
+  border-radius: 4px 18px 18px 4px;
+  background:
+    linear-gradient(104deg, var(--paper), #ead6aa 62%, #d3b272),
+    var(--paper);
+  box-shadow: inset 0 0 60px rgba(122, 84, 38, 0.18), 0 24px 52px rgba(0, 0, 0, 0.24);
+  pointer-events: none;
+  transform-origin: left center;
+  transform-style: preserve-3d;
 }
 
-.repair-report h2 {
-  margin: 0.8rem 0 1rem;
-  font-size: clamp(1.8rem, 3.5vw, 3.7rem);
-  line-height: 1.18;
-  text-wrap: balance;
-}
-
-.ink-lines {
+.book-writing {
+  position: relative;
+  z-index: 2;
   display: grid;
-  gap: 0.75rem;
+  align-content: start;
+  gap: 0.85rem;
+  height: 100%;
+  padding: clamp(2rem, 4vh, 3rem) clamp(1.6rem, 3vw, 3.2rem);
 }
 
-.ink-lines p {
+.book-writing p {
   margin: 0;
   color: var(--ink-soft);
-  font-size: clamp(1rem, 1.4vw, 1.25rem);
-  line-height: 1.85;
+  font-size: clamp(1.05rem, 1.5vw, 1.42rem);
+  line-height: 1.9;
+  text-align: justify;
+  text-wrap: pretty;
 }
 
-.screen-rule {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
-  margin-top: 1.1rem;
-  border-radius: 999px;
-  padding: 0.62rem 0.9rem;
-  color: #fff7e7;
-  background: var(--cinnabar);
-}
-
-.stamp-field {
-  position: absolute;
-  right: 12%;
-  bottom: 12%;
-  display: flex;
-  max-width: 340px;
-  flex-wrap: wrap;
-  gap: 0.8rem;
-}
-
-.stamp-field span {
-  display: grid;
-  width: 64px;
-  height: 64px;
-  place-items: center;
-  border: 2px solid rgba(182, 65, 50, 0.62);
-  border-radius: 10px;
-  color: var(--cinnabar);
+.book-writing p:first-of-type {
+  color: var(--ink);
+  font-size: clamp(1.35rem, 2vw, 2rem);
   font-weight: 900;
-  transform: rotate(-8deg);
+  line-height: 1.45;
 }
 
-.stamp-field span.human {
-  background: rgba(182, 65, 50, 0.1);
-  box-shadow: 0 0 0 5px rgba(182, 65, 50, 0.06);
+.book-writing.empty::after {
+  margin: auto;
+  color: rgba(96, 77, 57, 0.24);
+  font-size: 4rem;
+  content: 'EchoLog';
 }
 
 .rule-ledger {
@@ -590,7 +605,7 @@ input:focus-visible {
     padding-inline: 6px;
   }
 
-  .scroll-stage {
+  .screen-book-layout {
     grid-template-columns: 1fr;
   }
 
@@ -607,18 +622,19 @@ input:focus-visible {
     min-width: 0;
   }
 
-  .ancient-scroll {
-    min-height: 680px;
+  .screen-book {
+    width: 96vw;
+    height: 62vh;
+    transform: rotateX(6deg);
   }
 
-  .repair-report {
-    left: 8%;
-    width: 78%;
+  .book-writing {
+    padding: 1.2rem;
   }
 
-  .stamp-field {
-    right: 8%;
-    bottom: 7%;
+  .book-writing p {
+    font-size: 0.9rem;
+    line-height: 1.7;
   }
 }
 
