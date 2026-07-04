@@ -106,6 +106,12 @@
   initialization; do not silently reuse old columns.
 - Print proxy endpoints do not require token authentication. Keep `token`
   parameters only as ignored compatibility arguments if needed.
+- Local print receivers poll `/api/print/pending` over outbound HTTP(S), write a
+  printable local file, optionally invoke an OS print command, persist the
+  printed ticket id locally, and only then call `/api/print/ack`. If local
+  printing fails, do not ack or persist the ticket id. If ack fails after local
+  printing succeeds, the local state must already suppress duplicate physical
+  prints on retry.
 - Host controls currently do not require a token. If auth is introduced later,
   tests and README must change in the same commit.
 - Admin settings control the live demo: `generation_paused` blocks project ticks,
@@ -191,6 +197,8 @@
   - admin pause/start, beat interval, background injection, and reset
     confirmation,
   - print endpoints without auth and print/mail failure retry,
+  - local print receiver success, command failure, duplicate suppression, and
+    ack-failure state persistence,
   - removed v3 routes returning JSON `NOT_FOUND`.
 - Async production wrapper tests for behavior that differs from synchronous
   `GameService`.

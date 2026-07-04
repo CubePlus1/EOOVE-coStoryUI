@@ -492,6 +492,34 @@ while True:
     time.sleep(2)
 ```
 
+Production booth laptop receiver:
+
+```bash
+python3 scripts/print_client.py \
+  --base-url http://103.236.67.173:8000 \
+  --out-dir ./printed \
+  --state-file ./printed/state.json \
+  --interval 2
+```
+
+Local smoke test without a physical printer:
+
+```bash
+python3 scripts/print_client.py --base-url http://127.0.0.1:8000 --once --dry-run
+```
+
+Send each rendered ticket file to the OS printer after it is written:
+
+```bash
+python3 scripts/print_client.py --base-url http://127.0.0.1:8000 --command 'lp {path}'
+```
+
+`--command` supports `{path}` and `{ticket_id}` placeholders. The client only
+acks a ticket after the printable file is written and the optional print command
+exits with status `0`. If ack fails after printing, the client has already saved
+the ticket id in `--state-file`, so the next poll can ack it without printing a
+duplicate physical copy.
+
 ### Mail Reply
 
 ```http
