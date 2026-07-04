@@ -1,118 +1,82 @@
 import { describe, expect, it } from 'vitest';
-import { createMockWorld, getBatchStatus, joinMockWorld, tickMockWorld } from './story';
+import { createMockWorld, getIdeaStatus, submitIdeaMockWorld, tickMockWorld } from './story';
 
-describe('mock story engine v3 repair-zone batch model', () => {
-  it('starts from the repair ledger contract without retired v2 state', () => {
-    const story = createMockWorld();
+describe('mock hackathon engine v4 idea model', () => {
+  it('starts with an edition, AI teams, agents, seeded ideas, and no retired v3 state', () => {
+    const world = createMockWorld();
 
-    expect(story.world).toEqual({
-      phase: 'running',
-      repairCount: 1,
-      finaleTarget: 10,
+    expect(world.edition).toMatchObject({
+      no: 7,
+      phase: 'early_dev',
+      durationMinutes: 45,
     });
-    expect(story.rules.at(-1)).toMatchObject({
-      id: 1,
-      text: expect.stringContaining('临时维修区'),
-    });
-    expect(story.stories[0]).toMatchObject({
-      id: 1,
-      incident: expect.any(String),
-      rule: expect.any(String),
-      segments: expect.arrayContaining([
-        expect.objectContaining({
-          text: expect.any(String),
-          focusCharIds: expect.any(Array),
-        }),
-      ]),
-      members: expect.arrayContaining([
-        expect.objectContaining({ charId: 'c_01', type: 'human' }),
-      ]),
-    });
-    expect(Object.keys(story)).not.toContain(['a', 'c', 't', 's'].join(''));
-    expect(Object.keys(story.world)).toEqual(['phase', 'repairCount', 'finaleTarget']);
-    expect(JSON.stringify(story)).not.toContain(['煎', '饼', '侠'].join(''));
-    expect(JSON.stringify(story)).not.toContain(['摊', '饼', '铲'].join(''));
-    expect(JSON.stringify(story)).not.toContain(['小', '满', '和', '梅', '老', '板'].join(''));
+    expect(world.teams).toHaveLength(3);
+    expect(world.agents.some((agent) => agent.role === 'judge')).toBe(true);
+    expect(world.ideas.length).toBeGreaterThanOrEqual(3);
+    expect(Object.keys(world)).not.toEqual(expect.arrayContaining(['template', 'batches', 'rules', 'stories']));
+    expect(JSON.stringify(world)).not.toContain(['煎', '饼', '侠'].join(''));
+    expect(JSON.stringify(world)).not.toContain(['小', '满', '和', '梅', '老', '板'].join(''));
+    expect(JSON.stringify(world)).not.toContain(['宇宙', '临时', '维修区'].join(''));
   });
 
-  it('joins into a gathering batch and exposes live companions before story completion', () => {
-    const story = createMockWorld();
+  it('accepts a short idea and returns a receipt for tracking', () => {
+    const world = createMockWorld();
 
-    const result = joinMockWorld(story, {
-      templateId: story.template.templateId,
-      edits: { name: '阿桥', tagSwap: '嘴硬', quirk: '会把影子折成纸鹤' },
-      email: 'hero@example.com',
+    const result = submitIdeaMockWorld(world, {
+      text: '让评委的咖啡自动写点评',
+      investorName: '林一',
+      email: 'lin@example.com',
     });
-
-    if (!result.accepted) {
-      throw new Error('Expected join to be accepted');
-    }
 
     expect(result).toMatchObject({
-      charId: 'c_05',
-      batchId: 'b_01',
-      etaSeconds: 45,
-      name: '阿桥',
-      origin: expect.any(String),
-      quirk: '会把影子折成纸鹤',
+      accepted: true,
+      ideaId: 'idea_004',
+      receiptNo: 'HK7-004',
+      text: '让评委的咖啡自动写点评',
+      investorName: '林一',
     });
-    const batch = getBatchStatus(story, result.batchId);
-    expect(batch).toMatchObject({
-      status: 'gathering',
-      countdown: 45,
-      members: [
-        expect.objectContaining({ charId: result.charId, name: '阿桥', type: 'human' }),
-      ],
-    });
-    expect(story.stories).toHaveLength(1);
-  });
-
-  it('opens a full repair story once the batch has enough members and records a new rule', () => {
-    const story = createMockWorld();
-    const first = joinMockWorld(story, { templateId: story.template.templateId, edits: { name: '阿桥' } });
-    const second = joinMockWorld(story, { templateId: story.template.templateId, edits: { name: '小炉' } });
-    const third = joinMockWorld(story, { templateId: story.template.templateId, edits: { name: '南星' } });
-
-    if (!first.accepted || !second.accepted || !third.accepted) {
-      throw new Error('Expected joins to be accepted');
-    }
-
-    const batch = getBatchStatus(story, first.batchId);
-    expect(batch).toMatchObject({
-      status: 'done',
-      countdown: 0,
-      storyId: 2,
-    });
-    expect(story.world.repairCount).toBe(2);
-    expect(story.rules).toHaveLength(2);
-    expect(story.stories.at(-1)).toMatchObject({
-      id: 2,
-      members: expect.arrayContaining([
-        expect.objectContaining({ charId: first.charId, type: 'human' }),
-        expect.objectContaining({ charId: second.charId, type: 'human' }),
-        expect.objectContaining({ charId: third.charId, type: 'human' }),
-      ]),
-      personal: expect.objectContaining({
-        [first.charId]: expect.stringContaining('阿桥'),
-      }),
+    expect(world.ideas.at(-1)).toMatchObject({
+      ideaId: 'idea_004',
+      status: 'pooled',
+      investorName: '林一',
+      email: 'lin@example.com',
     });
   });
 
-  it('uses AI residents to finish a stale batch and eventually enters finale', () => {
-    const story = createMockWorld({ repairCount: 9, finaleTarget: 10 });
-    const joined = joinMockWorld(story, { templateId: story.template.templateId, edits: { name: '独苗' } });
+  it('rejects invalid ideas before they can enter printable state', () => {
+    const world = createMockWorld();
 
-    if (!joined.accepted) {
-      throw new Error('Expected join to be accepted');
+    expect(submitIdeaMockWorld(world, { text: '这是一条超过三十个字的点子用于测试输入防线是否会立刻拦截并返回' })).toEqual({
+      accepted: false,
+      error: { code: 'REJECTED', message: '组委会认为这个点子过于超前,换一个吧' },
+    });
+    expect(submitIdeaMockWorld(world, { text: '黑掉全场网络' })).toEqual({
+      accepted: false,
+      error: { code: 'REJECTED', message: '组委会认为这个点子过于超前,换一个吧' },
+    });
+  });
+
+  it('generates first gossip and claim/progress within ticks for the tracking page', () => {
+    const world = createMockWorld();
+    const result = submitIdeaMockWorld(world, { text: '给猫写融资计划书' });
+
+    if (!result.accepted) {
+      throw new Error('Expected idea to be accepted');
     }
 
-    tickMockWorld(story, 50);
+    tickMockWorld(world, 25);
+    const firstStatus = getIdeaStatus(world, result.ideaId);
 
-    expect(getBatchStatus(story, joined.batchId)).toMatchObject({
-      status: 'done',
-      storyId: 2,
+    expect(firstStatus).toMatchObject({
+      ideaId: result.ideaId,
+      status: 'claimed',
+      teamName: expect.any(String),
+      progress: expect.any(Number),
+      gossip: expect.arrayContaining([expect.stringContaining('给猫写融资计划书')]),
     });
-    expect(story.stories.at(-1)?.members.filter((member) => member.type === 'ai')).toHaveLength(2);
-    expect(story.world).toMatchObject({ phase: 'finale', repairCount: 10 });
+    expect(firstStatus.timeline.map((item) => item.key)).toEqual(
+      expect.arrayContaining(['accepted', 'gossiped', 'claimed', 'developing']),
+    );
+    expect(firstStatus.currentBug).toContain('给猫写融资计划书');
   });
 });

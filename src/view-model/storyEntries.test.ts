@@ -1,61 +1,51 @@
 import { describe, expect, it } from 'vitest';
-import { createMockWorld, joinMockWorld } from '../mock/story';
-import {
-  getPersonalStoryEntries,
-  getRepairLedger,
-  getWallStoryEntries,
-  toStoryEntry,
-} from './storyEntries';
+import { createMockWorld, submitIdeaMockWorld, tickMockWorld } from '../mock/story';
+import { getAsciiBookPages, getEditionDigest, getIdeaTimeline } from './storyEntries';
 
-describe('story entry view model v3', () => {
-  it('normalizes a repair story into a segmented display entry', () => {
-    const state = createMockWorld();
-    const story = state.stories[0];
+describe('hackathon view-model helpers', () => {
+  it('builds a phone tracking timeline from idea state and world events', () => {
+    const world = createMockWorld();
+    const submitted = submitIdeaMockWorld(world, { text: '把排队系统变成乐队' });
 
-    const entry = toStoryEntry(story);
-
-    expect(entry).toEqual({
-      id: story.id,
-      title: `修复报告 ${story.id}`,
-      incident: story.incident,
-      rule: story.rule,
-      segments: story.segments,
-      members: story.members,
-    });
-    expect(entry).not.toHaveProperty('type');
-    expect(entry).not.toHaveProperty('chronicle');
-  });
-
-  it('returns the centered wall flow from repair stories', () => {
-    const state = createMockWorld();
-
-    const entries = getWallStoryEntries(state, 1);
-
-    expect(entries).toHaveLength(1);
-    expect(entries[0].title).toBe('修复报告 1');
-  });
-
-  it('filters personal entries by story membership and exposes the repair ledger', () => {
-    const state = createMockWorld();
-    const joined = joinMockWorld(state, { templateId: state.template.templateId, edits: { name: '阿桥' } });
-    joinMockWorld(state, { templateId: state.template.templateId, edits: { name: '小炉' } });
-    joinMockWorld(state, { templateId: state.template.templateId, edits: { name: '南星' } });
-
-    if (!joined.accepted) {
-      throw new Error('Expected join to be accepted');
+    if (!submitted.accepted) {
+      throw new Error('Expected idea to be accepted');
     }
 
-    const personalEntries = getPersonalStoryEntries(state, joined.charId);
-    const ledger = getRepairLedger(state);
+    tickMockWorld(world, 25);
+    const timeline = getIdeaTimeline(world, submitted.ideaId);
 
-    expect(personalEntries).toHaveLength(1);
-    expect(personalEntries[0].members.some((member) => member.charId === joined.charId)).toBe(true);
-    expect(ledger).toEqual({
-      repaired: 2,
-      total: 10,
-      latestRule: state.rules.at(-1)?.text,
-      rules: state.rules,
-      isFinale: false,
+    expect(timeline).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ key: 'accepted', reached: true }),
+        expect.objectContaining({ key: 'gossiped', reached: true }),
+        expect.objectContaining({ key: 'claimed', reached: true }),
+        expect.objectContaining({ key: 'developing', reached: true }),
+        expect.objectContaining({ key: 'pitch', reached: false }),
+      ]),
+    );
+  });
+
+  it('summarizes the active edition without previous ledger concepts', () => {
+    const world = createMockWorld();
+    const digest = getEditionDigest(world);
+
+    expect(digest).toEqual({
+      label: '第7届',
+      phaseLabel: '开发前期',
+      teamCount: 3,
+      ideaCount: world.ideas.length,
+      activeProjectCount: 3,
     });
+    expect(JSON.stringify(digest)).not.toContain('旧账本');
+  });
+
+  it('renders all big-screen book content as ASCII UI panels', () => {
+    const world = createMockWorld();
+    const pages = getAsciiBookPages(world);
+
+    expect(pages.length).toBeGreaterThan(2);
+    expect(pages.every((page) => page.lines[0].startsWith('+'))).toBe(true);
+    expect(pages.every((page) => page.lines.some((line) => line.startsWith('|')))).toBe(true);
+    expect(pages.some((page) => page.lines.join('\n').includes('[TEAM]'))).toBe(true);
   });
 });

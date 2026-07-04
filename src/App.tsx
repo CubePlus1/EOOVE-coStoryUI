@@ -1,62 +1,44 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { MonitorUp, ScrollText, Stamp, UserRoundPen } from 'lucide-react';
+import { Lightbulb, MonitorUp, ReceiptText } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
-  type BatchView,
-  type Character,
-  type JoinResult,
+  type IdeaStatusView,
   type MockStoryState,
-  type RepairRule,
-  type RepairStory,
+  type SubmitIdeaResult,
   createMockWorld,
-  getBatchStatus,
-  joinMockWorld,
+  submitIdeaMockWorld,
   tickMockWorld,
 } from './mock/story';
-import { getRepairLedger } from './view-model/storyEntries';
+import { type AsciiBookPage, getAsciiBookPages, getEditionDigest, getTrackedIdea } from './view-model/storyEntries';
 
 type ViewMode = 'phone' | 'screen' | 'card';
-type PhonePhase = 'draw' | 'gathering' | 'story';
+type PhonePhase = 'submit' | 'accepted' | 'tracking';
 
 const brandTitle = 'EchoLog';
-const brandSub = 'Cosmic Repair Log';
+const brandSub = 'AI Hackathon Relay';
 
-export interface BookPage {
-  kind: 'title' | 'segment' | 'rule';
-  lines: string[];
-  storyId: number;
-}
+export interface BookPage extends AsciiBookPage {}
 
 export function App() {
   const [view, setView] = useState<ViewMode>(() => initialViewMode());
-  const [story, setStory] = useState<MockStoryState>(() => createMockWorld());
-  const [phase, setPhase] = useState<PhonePhase>('draw');
-  const [nameEdit, setNameEdit] = useState('');
-  const [selectedTag, setSelectedTag] = useState('');
-  const [quirkEdit, setQuirkEdit] = useState('');
+  const [world, setWorld] = useState<MockStoryState>(() => createMockWorld());
+  const [phase, setPhase] = useState<PhonePhase>('submit');
+  const [ideaText, setIdeaText] = useState('');
+  const [investorName, setInvestorName] = useState('');
   const [email, setEmail] = useState('');
-  const [joinResult, setJoinResult] = useState<Extract<JoinResult, { accepted: true }> | null>(null);
-  const [joinError, setJoinError] = useState('');
+  const [submitResult, setSubmitResult] = useState<Extract<SubmitIdeaResult, { accepted: true }> | null>(null);
+  const [submitError, setSubmitError] = useState('');
 
-  const ledger = useMemo(() => getRepairLedger(story), [story]);
-  const batch = useMemo(() => (
-    joinResult ? getBatchStatus(story, joinResult.batchId) : null
-  ), [joinResult, story]);
-  const joinedCharacter = joinResult
-    ? story.characters.find((character) => character.charId === joinResult.charId) ?? null
-    : null;
-  const joinedStory = batch?.storyId
-    ? story.stories.find((item) => item.id === batch.storyId) ?? null
-    : null;
+  const trackedIdea = useMemo(() => getTrackedIdea(world, submitResult?.ideaId ?? null), [submitResult?.ideaId, world]);
 
   useEffect(() => {
     const interval = window.setInterval(() => {
       if (document.hidden) {
         return;
       }
-      setStory((previous) => {
-        const next = cloneStory(previous);
-        tickMockWorld(next, 6);
+      setWorld((previous) => {
+        const next = cloneWorld(previous);
+        tickMockWorld(next, 25);
         return next;
       });
     }, 6000);
@@ -64,10 +46,10 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (phase === 'gathering' && batch?.status === 'done') {
-      setPhase('story');
+    if (phase === 'accepted' && trackedIdea?.teamName) {
+      setPhase('tracking');
     }
-  }, [batch?.status, phase]);
+  }, [phase, trackedIdea?.teamName]);
 
   function switchView(nextView: ViewMode) {
     setView(nextView);
@@ -80,22 +62,18 @@ export function App() {
     window.history.replaceState(null, '', window.location.pathname + window.location.search);
   }
 
-  function submitJoin() {
-    setJoinError('');
-    setStory((previous) => {
-      const next = cloneStory(previous);
-      const result = joinMockWorld(next, {
-        templateId: next.template.templateId,
-        edits: { name: nameEdit, tagSwap: selectedTag, quirk: quirkEdit },
-        email,
-      });
+  function submitIdea() {
+    setSubmitError('');
+    setWorld((previous) => {
+      const next = cloneWorld(previous);
+      const result = submitIdeaMockWorld(next, { text: ideaText, investorName, email });
       if (!result.accepted) {
-        setJoinError(result.error.message);
-        setPhase('draw');
+        setSubmitError(result.error.message);
+        setPhase('submit');
         return next;
       }
-      setJoinResult(result);
-      setPhase('gathering');
+      setSubmitResult(result);
+      setPhase('accepted');
       return next;
     });
   }
@@ -105,26 +83,24 @@ export function App() {
       <ModeSwitch view={view} onSwitch={switchView} />
       {view === 'phone' && (
         <PhoneFlow
-          batch={batch}
           email={email}
-          error={joinError}
-          joinedStory={joinedStory}
-          ledger={ledger}
-          nameEdit={nameEdit}
+          error={submitError}
+          ideaText={ideaText}
+          investorName={investorName}
           phase={phase}
-          quirkEdit={quirkEdit}
-          selectedTag={selectedTag}
-          story={story}
+          result={submitResult}
+          trackedIdea={trackedIdea}
+          world={world}
           onEmailChange={setEmail}
-          onNameChange={setNameEdit}
-          onQuirkChange={setQuirkEdit}
+          onIdeaTextChange={setIdeaText}
+          onInvestorNameChange={setInvestorName}
           onScreen={() => switchView('screen')}
-          onSubmit={submitJoin}
-          onTagChange={setSelectedTag}
+          onSubmit={submitIdea}
+          onTracking={() => setPhase('tracking')}
         />
       )}
-      {view === 'screen' && <RepairScreen story={story} />}
-      {view === 'card' && <FinaleCard character={joinedCharacter} story={story} />}
+      {view === 'screen' && <HackathonScreen world={world} />}
+      {view === 'card' && <CertificateCard trackedIdea={trackedIdea} world={world} />}
     </main>
   );
 }
@@ -141,126 +117,116 @@ function ModeSwitch({ onSwitch, view }: { onSwitch: (view: ViewMode) => void; vi
   return (
     <nav className="mode-switch" aria-label="展示模式">
       <button className={view === 'phone' ? 'active' : ''} type="button" onClick={() => onSwitch('phone')}>
-        <UserRoundPen size={17} />
-        抽卡
+        <Lightbulb size={17} />
+        投idea
       </button>
       <button className={view === 'screen' ? 'active' : ''} type="button" onClick={() => onSwitch('screen')}>
         <MonitorUp size={17} />
         大屏
       </button>
       <button className={view === 'card' ? 'active' : ''} type="button" onClick={() => onSwitch('card')}>
-        <ScrollText size={17} />
-        终幕票
+        <ReceiptText size={17} />
+        证书
       </button>
     </nav>
   );
 }
 
 function PhoneFlow({
-  batch,
   email,
   error,
-  joinedStory,
-  ledger,
-  nameEdit,
+  ideaText,
+  investorName,
   phase,
-  quirkEdit,
-  selectedTag,
-  story,
+  result,
+  trackedIdea,
+  world,
   onEmailChange,
-  onNameChange,
-  onQuirkChange,
+  onIdeaTextChange,
+  onInvestorNameChange,
   onScreen,
   onSubmit,
-  onTagChange,
+  onTracking,
 }: {
-  batch: BatchView | null;
   email: string;
   error: string;
-  joinedStory: RepairStory | null;
-  ledger: ReturnType<typeof getRepairLedger>;
-  nameEdit: string;
+  ideaText: string;
+  investorName: string;
   phase: PhonePhase;
-  quirkEdit: string;
-  selectedTag: string;
-  story: MockStoryState;
+  result: Extract<SubmitIdeaResult, { accepted: true }> | null;
+  trackedIdea: IdeaStatusView | null;
+  world: MockStoryState;
   onEmailChange: (value: string) => void;
-  onNameChange: (value: string) => void;
-  onQuirkChange: (value: string) => void;
+  onIdeaTextChange: (value: string) => void;
+  onInvestorNameChange: (value: string) => void;
   onScreen: () => void;
   onSubmit: () => void;
-  onTagChange: (value: string) => void;
+  onTracking: () => void;
 }) {
-  const template = story.template;
+  const digest = getEditionDigest(world);
   return (
     <section className="phone-stage">
       <AnimatePresence mode="wait">
-        {phase === 'draw' && (
-          <motion.div className="phone-scroll draw-card" key="draw" {...pageMotion}>
-            <div className="phone-kicker">{brandTitle} · 宇宙临时维修区</div>
-            <h1>{nameEdit || template.name}</h1>
-            <p>{template.origin} / {template.profile}</p>
-            <div className="tag-row">
-              {(selectedTag ? [selectedTag, ...template.tags.filter((tag) => tag !== selectedTag).slice(0, 2)] : template.tags).map((tag) => (
-                <span key={tag}>{tag}</span>
-              ))}
-            </div>
+        {phase === 'submit' && (
+          <motion.div className="phone-scroll idea-card" key="submit" {...pageMotion}>
+            <div className="phone-kicker">{brandTitle} · {digest.label}</div>
+            <h1>投一个 idea 给 AI 队伍</h1>
+            <p>它们会认领、开发、跑偏、路演,你在追踪页看它被做成什么样。</p>
             <label>
-              改名
-              <input maxLength={8} value={nameEdit} onChange={(event) => onNameChange(event.target.value)} placeholder="8字以内" />
+              idea
+              <textarea
+                maxLength={30}
+                value={ideaText}
+                onChange={(event) => onIdeaTextChange(event.target.value)}
+                placeholder="例: 给评委的咖啡自动写点评"
+              />
+              <span className="field-count">{ideaText.length} / 30</span>
             </label>
             <label>
-              怪癖
-              <input maxLength={18} value={quirkEdit} onChange={(event) => onQuirkChange(event.target.value)} placeholder={template.quirk} />
+              投资人署名
+              <input maxLength={12} value={investorName} onChange={(event) => onInvestorNameChange(event.target.value)} placeholder="可选" />
             </label>
-            <div className="tag-picker" aria-label="换性格标签">
-              {template.tagOptions.map((tag) => (
-                <button className={selectedTag === tag ? 'active' : ''} key={tag} type="button" onClick={() => onTagChange(tag)}>
-                  {tag}
-                </button>
-              ))}
-            </div>
             <label>
               邮箱
-              <input value={email} onChange={(event) => onEmailChange(event.target.value)} placeholder="可选" />
+              <input value={email} onChange={(event) => onEmailChange(event.target.value)} placeholder="可选,用于结果通知" />
             </label>
-            <RepairTicker ledger={ledger} />
+            <EditionTicker world={world} />
             {error && <p className="form-error">{error}</p>}
             <button className="open-book inline" type="button" onClick={onSubmit}>
-              <span className="open-book-seal">入</span>
-              <span className="open-book-text">进入维修区</span>
+              <span className="open-book-seal">E</span>
+              <span className="open-book-text">提交给组委会</span>
             </button>
             <button className="screen-hint" type="button" onClick={onScreen}>
-              展示大屏? 点此进入
+              打开展位大屏
             </button>
           </motion.div>
         )}
-        {phase === 'gathering' && (
-          <motion.div className="phone-scroll gathering-card" key="gathering" {...pageMotion}>
-            <div className="phone-kicker">集结窗口</div>
-            <h1>{batch?.countdown ?? 45}s</h1>
-            <p>维修区正在等同行者到齐。未满员时,AI 居民会准点补位。</p>
-            <CompanionList members={batch?.members ?? []} />
-            <div className="gold-thread" aria-hidden="true" />
+        {phase === 'accepted' && (
+          <motion.div className="phone-scroll receipt-card" key="accepted" {...pageMotion}>
+            <div className="phone-kicker">组委会已受理</div>
+            <h1>{result?.receiptNo ?? 'HK7-000'}</h1>
+            <p>你的 idea 已进入第 {world.edition.no} 届评审池。下一次 tick 内,AI 队伍会先开始议论它。</p>
+            <div className="receipt-box">
+              <span>idea</span>
+              <strong>{result?.text}</strong>
+            </div>
+            <button className="nav-btn strong" type="button" onClick={onTracking}>
+              追踪它的命运
+            </button>
           </motion.div>
         )}
-        {phase === 'story' && (
-          <motion.div className="phone-scroll story-card" key="story" {...pageMotion}>
-            <div className="phone-kicker">修复报告</div>
-            <h1>{joinedStory?.incident ?? '故事正在补写'}</h1>
-            <div className="story-segments">
-              {(joinedStory?.segments ?? []).map((segment) => (
-                <p className={segment.focusCharIds.some((charId) => batch?.members.some((member) => member.charId === charId && member.type === 'human')) ? 'highlight' : ''} key={segment.text}>
-                  {segment.text}
-                </p>
-              ))}
-            </div>
-            <div className="rule-card">
-              <span>新宇宙规则</span>
-              <strong>{joinedStory?.rule ?? ledger.latestRule}</strong>
+        {phase === 'tracking' && (
+          <motion.div className="phone-scroll tracking-card" key="tracking" {...pageMotion}>
+            <div className="phone-kicker">{trackedIdea?.receiptNo ?? result?.receiptNo}</div>
+            <h1>{trackedIdea?.teamName ?? '等待认领'}</h1>
+            <p>{trackedIdea?.currentForm ?? 'idea 正在池子里等待一支队伍伸手。'}</p>
+            {trackedIdea && <IdeaTimeline status={trackedIdea} />}
+            <div className="bug-card">
+              <span>最新 bug</span>
+              <strong>{trackedIdea?.currentBug ?? '等待第一条现场反馈'}</strong>
             </div>
             <button className="nav-btn strong" type="button" onClick={onScreen}>
-              看大屏找你的印章
+              看大屏翻页
             </button>
           </motion.div>
         )}
@@ -269,36 +235,37 @@ function PhoneFlow({
   );
 }
 
-function RepairTicker({ ledger }: { ledger: ReturnType<typeof getRepairLedger> }) {
+function EditionTicker({ world }: { world: MockStoryState }) {
+  const digest = getEditionDigest(world);
   return (
-    <div className="repair-ticker">
-      <span>已修复 {ledger.repaired} / {ledger.total} 处</span>
-      <strong>{ledger.latestRule}</strong>
+    <div className="edition-ticker">
+      <span>{digest.label} · {digest.phaseLabel}</span>
+      <strong>{digest.activeProjectCount} 支队伍正在开发 / {digest.ideaCount} 个 idea 入池</strong>
     </div>
   );
 }
 
-function CompanionList({ members }: { members: BatchView['members'] }) {
+function IdeaTimeline({ status }: { status: IdeaStatusView }) {
   return (
-    <div className="companion-list">
-      {members.map((member) => (
-        <article key={member.charId}>
-          <span className="stamp-mini">{member.name.slice(0, 1)}</span>
+    <ol className="idea-timeline">
+      {status.timeline.map((item) => (
+        <li className={item.reached ? 'reached' : ''} key={item.key}>
+          <span aria-hidden="true" />
           <div>
-            <strong>{member.name}</strong>
-            <p>{member.origin} · {member.type === 'human' ? '真人' : 'AI居民'}</p>
+            <strong>{item.label}</strong>
+            <p>{item.detail}</p>
           </div>
-        </article>
+        </li>
       ))}
-    </div>
+    </ol>
   );
 }
 
-function RepairScreen({ story }: { story: MockStoryState }) {
+function HackathonScreen({ world }: { world: MockStoryState }) {
   const [flipped, setFlipped] = useState(0);
   const bookRef = useRef<HTMLDivElement | null>(null);
-  const ledger = getRepairLedger(story);
-  const pages = useMemo(() => buildBookPages(story.stories, story.rules), [story.rules, story.stories]);
+  const digest = getEditionDigest(world);
+  const pages = useMemo(() => buildBookPages(world), [world]);
   const sheetCount = Math.ceil(pages.length / 2);
   const currentFace = Math.min(flipped * 2, Math.max(0, pages.length - 1));
 
@@ -350,16 +317,16 @@ function RepairScreen({ story }: { story: MockStoryState }) {
   }
 
   return (
-    <section className={`repair-screen ${ledger.isFinale ? 'finale' : ''}`}>
+    <section className="hackathon-screen">
       <header className="screen-head">
         <div>
           <p>{brandSub}</p>
-          <h1>{ledger.isFinale ? '终幕修复完成' : '宇宙临时维修区'}</h1>
+          <h1>{digest.label} · {digest.phaseLabel}</h1>
         </div>
-        <RepairTicker ledger={ledger} />
+        <EditionTicker world={world} />
       </header>
       <div className="screen-book-layout">
-        <section className="screen-book-scene" aria-label="EchoLog 自动书写书籍">
+        <section className="screen-book-scene" aria-label="EchoLog ASCII 书籍大屏">
           <div
             className="screen-book"
             ref={bookRef}
@@ -408,15 +375,15 @@ function RepairScreen({ story }: { story: MockStoryState }) {
             <button disabled={flipped === sheetCount} type="button" onClick={() => flipTo(flipped + 1)}>后页</button>
           </div>
         </section>
-        <aside className="rule-ledger">
-          <div className="ledger-title">朱批规则账本</div>
-          {ledger.rules.map((rule) => (
-            <p key={rule.id}>{rule.text}</p>
+        <aside className="event-ledger">
+          <div className="ledger-title">LIVE BUS</div>
+          {world.events.slice(-6).reverse().map((event) => (
+            <p key={event.eventId}>{event.location} :: {event.text}</p>
           ))}
         </aside>
       </div>
       <footer className="screen-foot">
-        <span>文字持续书写 · 满页自动翻页 · 当前面 {currentFace + 1} / {Math.max(pages.length, 1)}</span>
+        <span>ASCII UI 书页持续写入 · 满页自动翻页 · 当前面 {currentFace + 1} / {Math.max(pages.length, 1)}</span>
       </footer>
     </section>
   );
@@ -447,12 +414,9 @@ function BookLeaf({ page, side }: { page?: BookPage; side: 'front' | 'back' }) {
   return (
     <article className={`book-leaf-screen ${side}`}>
       {page ? (
-        <motion.div className="book-writing" key={`${page.storyId}-${page.kind}-${page.lines.join('')}`} initial="hidden" animate="show">
-          <div className="report-label">
-            {page.kind === 'rule' ? '朱批' : `修复报告 ${page.storyId}`}
-          </div>
+        <motion.pre className="book-writing ascii-writing" key={page.pageId} initial="hidden" animate="show">
           {page.lines.map((line, index) => (
-            <motion.p
+            <motion.span
               custom={index}
               key={`${line}-${index}`}
               variants={{
@@ -460,14 +424,14 @@ function BookLeaf({ page, side }: { page?: BookPage; side: 'front' | 'back' }) {
                 show: (lineIndex: number) => ({
                   opacity: 1,
                   clipPath: 'inset(0 0% 0 0)',
-                  transition: { delay: lineIndex * 0.36, duration: 0.82, ease: [0.16, 1, 0.3, 1] },
+                  transition: { delay: lineIndex * 0.14, duration: 0.42, ease: [0.16, 1, 0.3, 1] },
                 }),
               }}
             >
               {line}
-            </motion.p>
+            </motion.span>
           ))}
-        </motion.div>
+        </motion.pre>
       ) : (
         <div className="book-writing empty" />
       )}
@@ -475,78 +439,37 @@ function BookLeaf({ page, side }: { page?: BookPage; side: 'front' | 'back' }) {
   );
 }
 
-function FinaleCard({ character, story }: { character: Character | null; story: MockStoryState }) {
-  const ledger = getRepairLedger(story);
+function CertificateCard({ trackedIdea, world }: { trackedIdea: IdeaStatusView | null; world: MockStoryState }) {
   return (
     <section className="ending-scene">
       <article className="ending-card">
         <span className="stage-seal">E</span>
-        <p className="phone-kicker">EchoLog Finale Ticket</p>
-        <h1>{character?.name ?? '维修区访客'}</h1>
-        <p>你参与的修复被写入卷尾。所有规则互相作证:宇宙故障由到场者共同造成,也由共同创作完成修复。</p>
-        <div className="rule-card">
-          <span>当前进度</span>
-          <strong>{ledger.repaired} / {ledger.total}</strong>
+        <p className="phone-kicker">EchoLog Certificate</p>
+        <h1>{trackedIdea?.receiptNo ?? `HK${world.edition.no}-PENDING`}</h1>
+        <p>{trackedIdea ? `你的 idea「${trackedIdea.text}」正在被 ${trackedIdea.teamName ?? 'AI 队伍'} 处理。` : '先提交一个 idea,这里会生成参赛证书预览。'}</p>
+        <div className="bug-card">
+          <span>当前形态</span>
+          <strong>{trackedIdea?.currentForm ?? '等待受理'}</strong>
         </div>
-        <div className="qr-mark"><Stamp size={26} /> EchoLog</div>
+        <div className="qr-mark"><ReceiptText size={26} /> EchoLog</div>
       </article>
     </section>
   );
 }
 
-function cloneStory(story: MockStoryState): MockStoryState {
+function cloneWorld(world: MockStoryState): MockStoryState {
   return {
-    ...story,
-    world: { ...story.world },
-    template: {
-      ...story.template,
-      tags: [...story.template.tags],
-      tagOptions: [...story.template.tagOptions],
-    },
-    characters: story.characters.map((character) => ({ ...character, tags: [...character.tags] })),
-    rules: story.rules.map((rule) => ({ ...rule })),
-    stories: story.stories.map((entry) => ({
-      ...entry,
-      members: entry.members.map((member) => ({ ...member })),
-      segments: entry.segments.map((segment) => ({ ...segment, focusCharIds: [...segment.focusCharIds] })),
-      personal: { ...entry.personal },
-    })),
-    batches: story.batches.map((batch) => ({ ...batch, members: [...batch.members] })),
+    ...world,
+    edition: { ...world.edition },
+    agents: world.agents.map((agent) => ({ ...agent })),
+    teams: world.teams.map((team) => ({ ...team, memberIds: [...team.memberIds] })),
+    ideas: world.ideas.map((idea) => ({ ...idea })),
+    events: world.events.map((event) => ({ ...event })),
   };
 }
 
-export function buildBookPages(stories: RepairStory[], rules: RepairRule[], maxChars = 112): BookPage[] {
-  const pages: BookPage[] = [];
-  for (const story of stories) {
-    pages.push({
-      kind: 'title',
-      storyId: story.id,
-      lines: [`修复报告 ${story.id}`, story.incident],
-    });
-    for (const segment of story.segments) {
-      for (const chunk of chunkText(segment.text, maxChars)) {
-        pages.push({
-          kind: 'segment',
-          storyId: story.id,
-          lines: [chunk],
-        });
-      }
-    }
-    pages.push({
-      kind: 'rule',
-      storyId: story.id,
-      lines: ['新宇宙规则', story.rule],
-    });
-  }
-  const latestRules = rules.slice(-3);
-  if (latestRules.length > 0) {
-    pages.push({
-      kind: 'rule',
-      storyId: stories.at(-1)?.id ?? 0,
-      lines: ['规则账本', ...latestRules.map((rule) => rule.text)],
-    });
-  }
-  return pages;
+export function buildBookPages(world: MockStoryState, _maxChars = 112): BookPage[] {
+  return getAsciiBookPages(world);
 }
 
 export function clampBookSheet(target: number, sheetCount: number): number {
@@ -565,14 +488,6 @@ export function screenBookTilt(clientX: number, clientY: number, width: number, 
     tiltY: nx * 14,
     tiltX: 8 - ny * 10,
   };
-}
-
-function chunkText(text: string, maxChars: number): string[] {
-  const chunks: string[] = [];
-  for (let index = 0; index < text.length; index += maxChars) {
-    chunks.push(text.slice(index, index + maxChars));
-  }
-  return chunks.length > 0 ? chunks : [''];
 }
 
 const pageMotion = {

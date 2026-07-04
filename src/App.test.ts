@@ -3,17 +3,17 @@ import { createMockWorld } from './mock/story';
 import { buildBookPages, clampBookSheet, screenBookTilt, sheetDepth } from './App';
 
 describe('screen book pagination', () => {
-  it('splits repair stories into book pages that can auto flip', () => {
-    const story = createMockWorld();
-    const pages = buildBookPages(story.stories, story.rules, 92);
+  it('splits hackathon state into ASCII UI book pages that can auto flip', () => {
+    const world = createMockWorld();
+    const pages = buildBookPages(world, 92);
 
     expect(pages.length).toBeGreaterThan(1);
     expect(pages[0]).toMatchObject({
-      kind: 'title',
-      lines: expect.arrayContaining([expect.stringContaining('修复报告')]),
+      kind: 'ascii',
+      lines: expect.arrayContaining([expect.stringContaining('ECHOLOG HACKATHON')]),
     });
-    expect(pages.some((page) => page.kind === 'rule')).toBe(true);
-    expect(pages.every((page) => page.lines.join('').length <= 120)).toBe(true);
+    expect(pages.some((page) => page.lines.join('\n').includes('[TEAM]'))).toBe(true);
+    expect(pages.every((page) => page.lines.every((line) => line.length <= 92))).toBe(true);
   });
 
   it('clamps free page turning by physical sheet count', () => {
