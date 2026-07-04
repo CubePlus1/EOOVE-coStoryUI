@@ -2,38 +2,34 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   BookOpenText,
   ChevronRight,
-  Flame,
-  Hourglass,
   Landmark,
-  MessageSquareText,
-  MoonStar,
+  MonitorUp,
+  Puzzle,
   ScrollText,
-  Send,
-  ShieldAlert,
   Sparkles,
+  Ticket,
+  UserRoundPen,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   type Act,
-  type ActKind,
-  type LocationId,
+  type Character,
+  type JoinResult,
   type MockStoryState,
-  type SubmitActResult,
   createMockWorld,
-  submitMockAct,
+  joinMockWorld,
   tickMockWorld,
 } from './mock/story';
 import {
-  getLocationStorySections,
-  getMobileStoryEntries,
   getPersonalStoryEntries,
+  getStoryFlowEntries,
+  getWallStoryEntries,
+  type StoryEntry,
 } from './view-model/storyEntries';
 
 type ViewMode = 'phone' | 'wall' | 'card';
-type PhonePhase = 'gate' | 'join' | 'reveal' | 'world';
+type PhonePhase = 'draw' | 'writing' | 'reveal' | 'world';
 type StoryTab = 'world' | 'mine';
-
-const currentCharId = 'c_01';
 
 export function App() {
   const [view, setView] = useState<ViewMode>(() => {
@@ -41,40 +37,48 @@ export function App() {
     return viewParam === 'phone' || viewParam === 'card' || viewParam === 'wall' ? viewParam : 'wall';
   });
   const [story, setStory] = useState<MockStoryState>(() => createMockWorld());
-  const [phase, setPhase] = useState<PhonePhase>(() => (localStorage.getItem('world_charId') ? 'world' : 'gate'));
+  const [phase, setPhase] = useState<PhonePhase>('draw');
   const [tab, setTab] = useState<StoryTab>('world');
-  const [draft, setDraft] = useState('我沿着旧水管寻找还能发声的阀门。');
-  const [actKind, setActKind] = useState<ActKind>('action');
-  const [scope, setScope] = useState<'global' | LocationId>('loc_ruins');
-  const [notice, setNotice] = useState('史书仍在翻动, 等待下一笔。');
-  const [nodeFlash, setNodeFlash] = useState<Act | null>(null);
+  const [nameEdit, setNameEdit] = useState('');
+  const [selectedTag, setSelectedTag] = useState('');
+  const [email, setEmail] = useState('');
+  const [joinResult, setJoinResult] = useState<Extract<JoinResult, { accepted: true }> | null>(null);
+  const [joinError, setJoinError] = useState('');
+  const [featureAct, setFeatureAct] = useState<Act | null>(null);
+  const [legendFlash, setLegendFlash] = useState<Act | null>(null);
 
   useEffect(() => {
     const interval = window.setInterval(() => {
-      if (document.hidden) {
+      if (document.hidden || phase === 'writing') {
         return;
       }
       setStory((previous) => {
         const next = cloneStory(previous);
-        const before = next.acts.at(-1)?.id;
+        const previousLatest = next.acts.at(-1)?.id;
         tickMockWorld(next);
         const latest = next.acts.at(-1);
-        if (latest && latest.id !== before && (latest.type === 'node' || latest.type === 'settlement')) {
-          setNodeFlash(latest);
-          window.setTimeout(() => setNodeFlash(null), 4200);
+        if (latest && latest.id !== previousLatest && (latest.type === 'twist' || latest.type === 'reveal')) {
+          setLegendFlash(latest);
+          window.setTimeout(() => setLegendFlash(null), 3600);
         }
         return next;
       });
-    }, 5200);
+    }, 5600);
     return () => window.clearInterval(interval);
-  }, []);
+  }, [phase]);
 
-  const me = story.characters.find((character) => character.charId === currentCharId) ?? story.characters[0];
-  const myLocation = story.locations.find((location) => location.id === me.location) ?? story.locations[0];
-  const worldEntries = useMemo(() => getMobileStoryEntries(story), [story]);
-  const personalEntries = useMemo(() => getPersonalStoryEntries(story, currentCharId, me.location), [story, me.location]);
-  const progress = Math.round((story.world.round / story.world.maxRound) * 100);
-  const storySections = useMemo(() => getLocationStorySections(story), [story]);
+  const joinedCharacter = useMemo(() => {
+    if (!joinResult) {
+      return null;
+    }
+    return story.characters.find((character) => character.charId === joinResult.charId) ?? null;
+  }, [joinResult, story.characters]);
+  const wallEntries = useMemo(() => getWallStoryEntries(story), [story]);
+  const worldEntries = useMemo(() => getStoryFlowEntries(story), [story]);
+  const personalEntries = useMemo(
+    () => (joinResult ? getPersonalStoryEntries(story, joinResult.charId) : []),
+    [joinResult, story],
+  );
 
   function switchView(nextView: ViewMode) {
     setView(nextView);
@@ -83,227 +87,110 @@ export function App() {
     window.history.replaceState(null, '', url);
   }
 
-  function enterWorld() {
-    setPhase('join');
-  }
-
-  function joinWorld() {
-    localStorage.setItem('world_charId', currentCharId);
-    setNotice('世界已经认出你的名字。');
-    setPhase('reveal');
-  }
-
-  function revealDone() {
-    setPhase('world');
-  }
-
-  function submitAct() {
-    setStory((previous) => {
-      const next = cloneStory(previous);
-      const result = submitMockAct(next, {
-        charId: currentCharId,
-        text: draft,
-        kind: actKind,
-        scope,
-      });
-      setNotice(formatSubmitNotice(result));
-      if (result.accepted) {
-        setDraft('');
-        const latest = next.acts.at(-1);
-        if (latest?.type === 'node' || latest?.type === 'settlement') {
-          setNodeFlash(latest);
-          window.setTimeout(() => setNodeFlash(null), 4200);
+  function submitJoin() {
+    setJoinError('');
+    setPhase('writing');
+    window.setTimeout(() => {
+      setStory((previous) => {
+        const next = cloneStory(previous);
+        const result = joinMockWorld(next, {
+          templateId: next.template.templateId,
+          edits: {
+            name: nameEdit,
+            tagSwap: selectedTag,
+          },
+          email,
+        });
+        if (!result.accepted) {
+          setJoinError(result.error.message);
+          setPhase('draw');
+          return next;
         }
-      }
-      return next;
-    });
+        const firstAct = next.acts.find((act) => act.id === result.firstActId) ?? null;
+        setJoinResult(result);
+        setFeatureAct(firstAct);
+        setPhase('reveal');
+        return next;
+      });
+    }, 900);
   }
+
+  const modeButtons = (
+    <nav className="mode-switch" aria-label="展示模式">
+      <button className={view === 'phone' ? 'active' : ''} type="button" onClick={() => switchView('phone')}>
+        <UserRoundPen size={17} />
+        H5
+      </button>
+      <button className={view === 'wall' ? 'active' : ''} type="button" onClick={() => switchView('wall')}>
+        <MonitorUp size={17} />
+        大屏
+      </button>
+      <button className={view === 'card' ? 'active' : ''} type="button" onClick={() => switchView('card')}>
+        <ScrollText size={17} />
+        结局卡
+      </button>
+    </nav>
+  );
 
   return (
-    <main className={`chronicle-shell hope-${story.world.hopeHint}`}>
-      <div className="grain" aria-hidden="true" />
-      <div className="star-map" aria-hidden="true" />
-
-      <nav className="mode-switch" aria-label="展示模式">
-        <button className={view === 'phone' ? 'active' : ''} type="button" onClick={() => switchView('phone')}>
-          <MessageSquareText size={17} />
-          H5
-        </button>
-        <button className={view === 'wall' ? 'active' : ''} type="button" onClick={() => switchView('wall')}>
-          <Landmark size={17} />
-          大屏
-        </button>
-        <button className={view === 'card' ? 'active' : ''} type="button" onClick={() => switchView('card')}>
-          <ScrollText size={17} />
-          结局卡
-        </button>
-      </nav>
+    <main className="chronicle-shell">
+      <div className="paper-field" aria-hidden="true" />
+      {modeButtons}
 
       <AnimatePresence mode="wait">
         {view === 'wall' && (
-          <motion.section
-            key="wall"
-            className="wall-stage"
-            initial={{ opacity: 0, y: 24 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -16 }}
-            transition={{ duration: 0.55, ease: [0.16, 1, 0.3, 1] }}
-          >
-            <WallHeader story={story} progress={progress} />
-            <section className="location-grid">
-              {storySections.map(({ location, entries }, index) => (
-                <motion.article
-                  className="location-panel"
-                  key={location.id}
-                  initial={{ opacity: 0, y: 34 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ delay: index * 0.08, duration: 0.6, ease: [0.16, 1, 0.3, 1] }}
-                >
-                  <div className="panel-crest">
-                    <span>{location.name}</span>
-                    <small>{location.directive.situation}</small>
-                  </div>
-                  <p className="directive">{location.directive.hint}</p>
-                  <div className="typewriter-list">
-                    {entries.map((entry) => (
-                      <motion.div
-                        className={`act-line ${entry.type}`}
-                        key={entry.id}
-                        layout
-                        initial={{ opacity: 0, x: 18 }}
-                        animate={{ opacity: 1, x: 0 }}
-                      >
-                        <strong>{entry.title}</strong>
-                        <p>{entry.text}</p>
-                      </motion.div>
-                    ))}
-                  </div>
-                </motion.article>
-              ))}
+          <motion.section key="wall" className="wall-stage" {...pageMotion}>
+            <LegendBanner story={story} />
+            <section className="wall-flow" aria-label="共享故事流">
+              <div className="wall-title">
+                <p className="eyebrow">EchoLog · 开放世界</p>
+                <h1>所有角色围着同一个谜题越跑越偏</h1>
+              </div>
+              <div className="story-column">
+                {wallEntries.map((entry, index) => (
+                  <StoryLine entry={entry} key={entry.id} featured={index === wallEntries.length - 1} />
+                ))}
+              </div>
             </section>
             <ChronicleRibbon acts={story.acts} />
-            <CharacterWall story={story} />
+            <CharacterWall story={story} highlightCharId={joinResult?.charId} />
           </motion.section>
         )}
 
         {view === 'phone' && (
-          <motion.section
-            key="phone"
-            className="phone-scene"
-            initial={{ opacity: 0, scale: 0.98 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.98 }}
-            transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
-          >
+          <motion.section key="phone" className="phone-scene" {...pageMotion}>
             <div className="phone-frame">
+              <LegendBanner story={story} compact />
               <AnimatePresence mode="wait">
-                {phase === 'gate' && (
-                  <motion.div className="phone-page gate-page" key="gate" {...pageMotion}>
-                    <MoonStar size={30} />
-                    <p className="eyebrow">AI共创轮回世界</p>
-                    <h1>
-                      岁月史书
-                      <span>缺一位见证者</span>
-                    </h1>
-                    <p>第{story.world.cycle}轮回 · 第{story.world.round}轮 · 毁灭将至</p>
-                    <button className="primary-action" type="button" onClick={enterWorld}>
-                      进入世界
-                      <ChevronRight size={18} />
-                    </button>
-                  </motion.div>
+                {phase === 'draw' && (
+                  <DrawCardPage
+                    email={email}
+                    error={joinError}
+                    nameEdit={nameEdit}
+                    selectedTag={selectedTag}
+                    story={story}
+                    onEmailChange={setEmail}
+                    onNameChange={setNameEdit}
+                    onSubmit={submitJoin}
+                    onTagChange={setSelectedTag}
+                  />
                 )}
-
-                {phase === 'join' && (
-                  <motion.div className="phone-page join-page" key="join" {...pageMotion}>
-                    <p className="eyebrow">写下自述</p>
-                    <label>
-                      用一句话描述你自己
-                      <textarea defaultValue="靠一双手在废墟里活了十年, 不信神, 只信工具。" />
-                    </label>
-                    <label>
-                      邮箱
-                      <input placeholder="可选, 角色死后会给你写信" />
-                    </label>
-                    <button className="primary-action" type="button" onClick={joinWorld}>
-                      世界正在感知你
-                      <Sparkles size={18} />
-                    </button>
-                  </motion.div>
-                )}
-
+                {phase === 'writing' && <WritingPage />}
                 {phase === 'reveal' && (
-                  <motion.div className="phone-page reveal-page" key="reveal" {...pageMotion}>
-                    <motion.div
-                      className="reveal-card"
-                      initial={{ rotateY: 88, opacity: 0 }}
-                      animate={{ rotateY: 0, opacity: 1 }}
-                      transition={{ duration: 0.9, ease: [0.16, 1, 0.3, 1] }}
-                    >
-                      <BookOpenText size={24} />
-                      <h2>{me.name}</h2>
-                      <p>靠一双手在废墟里活了十年, 不信神, 只信工具。</p>
-                      <small>地点 · {myLocation.name}</small>
-                    </motion.div>
-                    <button className="primary-action" type="button" onClick={revealDone}>
-                      抬头看大屏
-                      <ChevronRight size={18} />
-                    </button>
-                  </motion.div>
+                  <RevealPage
+                    act={featureAct}
+                    character={joinedCharacter}
+                    onStay={() => setPhase('world')}
+                    onWall={() => switchView('wall')}
+                  />
                 )}
-
                 {phase === 'world' && (
-                  <motion.div className="phone-page world-page" key="world" {...pageMotion}>
-                    <div className="mobile-progress">
-                      <span>
-                        第 {story.world.round}/{story.world.maxRound} 轮
-                      </span>
-                      <div>
-                        <i style={{ width: `${progress}%` }} />
-                      </div>
-                    </div>
-                    <article className="mobile-directive">
-                      <strong>{myLocation.name}</strong>
-                      <p>{myLocation.directive.situation}</p>
-                      <small>{myLocation.directive.hint}</small>
-                    </article>
-                    <div className="tabs" role="tablist">
-                      <button className={tab === 'world' ? 'active' : ''} type="button" onClick={() => setTab('world')}>
-                        世界
-                      </button>
-                      <button className={tab === 'mine' ? 'active' : ''} type="button" onClick={() => setTab('mine')}>
-                        我的故事
-                      </button>
-                    </div>
-                    <div className="mobile-feed">
-                      {(tab === 'world' ? worldEntries : personalEntries).map((entry) => (
-                        <article className="feed-item" key={`${tab}-${entry.id}`}>
-                          <strong>{entry.chronicle}</strong>
-                          <p>{entry.text}</p>
-                        </article>
-                      ))}
-                    </div>
-                    <div className="compose">
-                      <div className="kind-picker">
-                        {(['action', 'narration', 'oracle'] satisfies ActKind[]).map((kind) => (
-                          <button className={actKind === kind ? 'active' : ''} key={kind} type="button" onClick={() => setActKind(kind)}>
-                            {kindLabel(kind)}
-                          </button>
-                        ))}
-                      </div>
-                      {actKind === 'oracle' && (
-                        <select value={scope} onChange={(event) => setScope(event.target.value as 'global' | LocationId)}>
-                          <option value="loc_ruins">本地</option>
-                          <option value="global">全世界</option>
-                        </select>
-                      )}
-                      <textarea value={draft} onChange={(event) => setDraft(event.target.value)} placeholder="你的行动正被编入命运..." />
-                      <button className="send-action" type="button" onClick={submitAct} disabled={!draft.trim()}>
-                        <Send size={17} />
-                        写入命运
-                      </button>
-                    </div>
-                    <p className="notice">{notice}</p>
-                  </motion.div>
+                  <WorldPage
+                    personalEntries={personalEntries}
+                    tab={tab}
+                    worldEntries={worldEntries}
+                    onTabChange={setTab}
+                  />
                 )}
               </AnimatePresence>
             </div>
@@ -314,15 +201,15 @@ export function App() {
           <motion.section key="card" className="ending-scene" {...pageMotion}>
             <article className="ending-card">
               <div className="seal">终章</div>
-              <p className="eyebrow">第{story.world.cycle - 1 || 2}轮回 · 幸存者</p>
-              <h1>{me.name}</h1>
+              <p className="eyebrow">开放世界仍在继续</p>
+              <h1>{joinedCharacter?.name ?? '煎饼侠·王'}</h1>
               <p className="ending-copy">
-                你把水泵接回大地的脉搏。下一世的人醒来时, 会听见管道深处仍有你的敲击声。
+                你把最后一张线索票塞进钟楼门缝。后来的人说,每当谜题跑偏,门缝里都会飘出一股刚出锅的葱香。
               </p>
-              <div className="qr-mark">EOOVE</div>
+              <div className="qr-mark">EchoLog</div>
               <button className="primary-action" type="button">
+                <Ticket size={18} />
                 保存长图
-                <ScrollText size={18} />
               </button>
             </article>
           </motion.section>
@@ -330,18 +217,12 @@ export function App() {
       </AnimatePresence>
 
       <AnimatePresence>
-        {nodeFlash && (
-          <motion.div
-            className={`node-takeover ${nodeFlash.type}`}
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.35 }}
-          >
-            <motion.div initial={{ scale: 0.84, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={{ duration: 0.7 }}>
-              {nodeFlash.type === 'settlement' ? <Hourglass size={42} /> : <ShieldAlert size={42} />}
-              <h2>{nodeFlash.type === 'settlement' ? '终章落笔' : '节点事件'}</h2>
-              <p>{nodeFlash.narrative}</p>
+        {legendFlash && (
+          <motion.div className={`legend-takeover ${legendFlash.type}`} {...fadeMotion}>
+            <motion.div initial={{ scale: 0.9, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={springy}>
+              <Sparkles size={38} />
+              <h2>{legendFlash.type === 'reveal' ? '真相公告' : '传说转折'}</h2>
+              <p>{legendFlash.narrative}</p>
             </motion.div>
           </motion.div>
         )}
@@ -350,28 +231,178 @@ export function App() {
   );
 }
 
-function WallHeader({ story, progress }: { story: MockStoryState; progress: number }) {
+function DrawCardPage({
+  email,
+  error,
+  nameEdit,
+  selectedTag,
+  story,
+  onEmailChange,
+  onNameChange,
+  onSubmit,
+  onTagChange,
+}: {
+  email: string;
+  error: string;
+  nameEdit: string;
+  selectedTag: string;
+  story: MockStoryState;
+  onEmailChange: (value: string) => void;
+  onNameChange: (value: string) => void;
+  onSubmit: () => void;
+  onTagChange: (value: string) => void;
+}) {
   return (
-    <header className="wall-header">
+    <motion.div className="phone-page draw-page" key="draw" {...pageMotion}>
+      <div className="card-stack">
+        <motion.article className="draw-card" initial={{ rotate: -2, y: 14 }} animate={{ rotate: 0, y: 0 }} transition={springy}>
+          <div className="ticket-edge">随机角色卡</div>
+          <h1>{nameEdit || story.template.name}</h1>
+          <p>{story.template.profile}</p>
+          <div className="tag-row">
+            {(selectedTag ? [selectedTag, ...story.template.tags.filter((tag) => tag !== selectedTag).slice(0, 2)] : story.template.tags).map((tag) => (
+              <span key={tag}>{tag}</span>
+            ))}
+          </div>
+        </motion.article>
+      </div>
+
+      <label className="field-line">
+        改名
+        <input maxLength={8} value={nameEdit} onChange={(event) => onNameChange(event.target.value)} placeholder="8字以内" />
+      </label>
+
+      <div className="tag-picker" aria-label="换性格标签">
+        {story.template.tagOptions.map((tag) => (
+          <button className={selectedTag === tag ? 'active' : ''} key={tag} type="button" onClick={() => onTagChange(tag)}>
+            {tag}
+          </button>
+        ))}
+      </div>
+
+      <label className="field-line">
+        邮箱
+        <input value={email} onChange={(event) => onEmailChange(event.target.value)} placeholder="可选" />
+      </label>
+
+      {error && <p className="form-error">{error}</p>}
+      <button className="primary-action" type="button" onClick={onSubmit}>
+        <Sparkles size={18} />
+        直接进入世界
+      </button>
+    </motion.div>
+  );
+}
+
+function WritingPage() {
+  return (
+    <motion.div className="phone-page writing-page" key="writing" {...pageMotion}>
+      <motion.div animate={{ rotate: [0, -2, 2, 0] }} transition={{ repeat: Infinity, duration: 1.4, ease: 'easeInOut' }}>
+        <BookOpenText size={42} />
+      </motion.div>
+      <h1>世界正在把你写进去...</h1>
+    </motion.div>
+  );
+}
+
+function RevealPage({
+  act,
+  character,
+  onStay,
+  onWall,
+}: {
+  act: Act | null;
+  character: Character | null;
+  onStay: () => void;
+  onWall: () => void;
+}) {
+  return (
+    <motion.div className="phone-page reveal-page" key="reveal" {...pageMotion}>
+      <article className="first-act">
+        <p className="eyebrow">你撞上了 @煎饼侠·王 的命运</p>
+        <h1>{character?.name ?? '新角色'} 已入场</h1>
+        <p>{act?.narrative ?? '第一幕正在显影。'}</p>
+      </article>
+      <div className="action-pair">
+        <button className="secondary-action" type="button" onClick={onWall}>
+          <Landmark size={18} />
+          抬头看大屏
+        </button>
+        <button className="primary-action" type="button" onClick={onStay}>
+          <ChevronRight size={18} />
+          留在这
+        </button>
+      </div>
+    </motion.div>
+  );
+}
+
+function WorldPage({
+  personalEntries,
+  tab,
+  worldEntries,
+  onTabChange,
+}: {
+  personalEntries: StoryEntry[];
+  tab: StoryTab;
+  worldEntries: StoryEntry[];
+  onTabChange: (tab: StoryTab) => void;
+}) {
+  const entries = tab === 'world' ? worldEntries : personalEntries;
+  return (
+    <motion.div className="phone-page world-page" key="world" {...pageMotion}>
+      <div className="tabs" role="tablist">
+        <button className={tab === 'world' ? 'active' : ''} type="button" onClick={() => onTabChange('world')}>
+          世界
+        </button>
+        <button className={tab === 'mine' ? 'active' : ''} type="button" onClick={() => onTabChange('mine')}>
+          我的故事
+        </button>
+      </div>
+      <div className="mobile-feed">
+        {entries.map((entry) => (
+          <StoryLine entry={entry} key={`${tab}-${entry.id}`} />
+        ))}
+      </div>
+    </motion.div>
+  );
+}
+
+function LegendBanner({ compact = false, story }: { compact?: boolean; story: MockStoryState }) {
+  const toTwist = Math.max(0, story.world.nextTwistAt - (story.world.clueCount % story.world.nextTwistAt || story.world.nextTwistAt));
+  const progress = Math.min(100, (story.world.clueCount / story.world.nextTwistAt) * 100);
+  return (
+    <header className={`legend-banner ${compact ? 'compact' : ''}`}>
       <div>
-        <p className="eyebrow">EOOVE · 岁月史书</p>
-        <h1>第{story.world.cycle}轮回 · 第{story.world.round}/60轮</h1>
+        <p className="eyebrow">当前传说</p>
+        <h2>{story.world.legend}</h2>
       </div>
-      <div className="sky-meter" aria-label={`世界进度 ${progress}%`}>
-        <span style={{ width: `${progress}%` }} />
-      </div>
-      <div className="omen">
-        <Flame size={20} />
-        <span>{hopeLabel(story.world.hopeHint)}</span>
+      <div className="clue-meter" aria-label={`线索进度 ${story.world.clueCount}/${story.world.nextTwistAt}`}>
+        <Puzzle size={18} />
+        <span>{story.world.clueCount}/{story.world.nextTwistAt}</span>
+        <i>
+          <b style={{ width: `${progress}%` }} />
+        </i>
+        <small>{toTwist === 0 ? '转折临界' : `差${toTwist}条转折`}</small>
       </div>
     </header>
+  );
+}
+
+function StoryLine({ entry, featured = false }: { entry: StoryEntry; featured?: boolean }) {
+  return (
+    <motion.article className={`story-line ${entry.type} ${featured ? 'featured' : ''}`} layout initial={{ opacity: 0, y: 18 }} animate={{ opacity: 1, y: 0 }}>
+      <strong>{entry.title}</strong>
+      <p>{entry.text}</p>
+      <small>{entry.chronicle}</small>
+    </motion.article>
   );
 }
 
 function ChronicleRibbon({ acts }: { acts: Act[] }) {
   const lines = [...acts.slice(-8), ...acts.slice(-8)];
   return (
-    <section className="chronicle-ribbon" aria-label="岁月史书带">
+    <section className="chronicle-ribbon" aria-label="EchoLog 事件流">
       <div>
         {lines.map((act, index) => (
           <span key={`${act.id}-${index}`}>{act.chronicle}</span>
@@ -381,20 +412,20 @@ function ChronicleRibbon({ acts }: { acts: Act[] }) {
   );
 }
 
-function CharacterWall({ story }: { story: MockStoryState }) {
+function CharacterWall({ highlightCharId, story }: { highlightCharId?: string; story: MockStoryState }) {
   return (
     <section className="character-wall" aria-label="角色卡墙">
       {story.characters.map((character, index) => (
         <motion.article
-          className={character.status === 'active' ? '' : 'ended'}
+          className={`${character.status === 'active' ? '' : 'ended'} ${character.charId === highlightCharId ? 'newcomer' : ''}`}
           key={character.charId}
           initial={{ opacity: 0, y: 22, scale: 0.92 }}
-          animate={{ opacity: 1, y: 0, scale: index === 0 ? 1.08 : 1 }}
-          transition={{ delay: index * 0.07, duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
+          animate={{ opacity: 1, y: 0, scale: character.charId === highlightCharId ? 1.08 : 1 }}
+          transition={{ delay: index * 0.05, duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
         >
           <span>{character.name.slice(0, 1)}</span>
           <strong>{character.name}</strong>
-          <small>{character.type === 'human' ? '玩家' : '回声'}</small>
+          <small>{character.tags.slice(0, 2).join(' / ')}</small>
         </motion.article>
       ))}
     </section>
@@ -405,46 +436,31 @@ function cloneStory(story: MockStoryState): MockStoryState {
   return {
     ...story,
     world: { ...story.world },
-    locations: story.locations.map((location) => ({
-      ...location,
-      directive: { ...location.directive },
-    })),
+    template: {
+      ...story.template,
+      tags: [...story.template.tags],
+      tagOptions: [...story.template.tagOptions],
+    },
     acts: story.acts.map((act) => ({ ...act, involved: [...act.involved] })),
-    characters: story.characters.map((character) => ({ ...character })),
-    oraclePool: story.oraclePool.map((item) => ({ ...item })),
-    appliedOracles: new Set(story.appliedOracles),
+    characters: story.characters.map((character) => ({
+      ...character,
+      tags: [...character.tags],
+    })),
   };
-}
-
-function formatSubmitNotice(result: SubmitActResult): string {
-  if (!result.accepted) {
-    return result.reason;
-  }
-  if (result.oracleStatus === 'pooled') {
-    return '你的意志尚未汇聚成现实, 但已被世界记住。';
-  }
-  return `已入戏, 第${result.round}轮。`;
-}
-
-function kindLabel(kind: ActKind): string {
-  return {
-    action: '行动',
-    narration: '旁白',
-    oracle: '神谕',
-  }[kind];
-}
-
-function hopeLabel(hope: MockStoryState['world']['hopeHint']): string {
-  return {
-    low: '天色压暗',
-    mid: '余烬未熄',
-    high: '金光回潮',
-  }[hope];
 }
 
 const pageMotion = {
   initial: { opacity: 0, y: 20 },
   animate: { opacity: 1, y: 0 },
   exit: { opacity: 0, y: -14 },
-  transition: { duration: 0.45, ease: [0.16, 1, 0.3, 1] },
+  transition: { duration: 0.42, ease: [0.16, 1, 0.3, 1] },
 } as const;
+
+const fadeMotion = {
+  initial: { opacity: 0 },
+  animate: { opacity: 1 },
+  exit: { opacity: 0 },
+  transition: { duration: 0.28 },
+} as const;
+
+const springy = { duration: 0.7, ease: [0.16, 1, 0.3, 1] } as const;

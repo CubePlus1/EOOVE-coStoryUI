@@ -1,14 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { createMockWorld } from '../mock/story';
+import { createMockWorld, joinMockWorld } from '../mock/story';
 import {
-  getLocationStorySections,
-  getMobileStoryEntries,
   getPersonalStoryEntries,
+  getStoryFlowEntries,
+  getWallStoryEntries,
   toStoryEntry,
 } from './storyEntries';
 
-describe('story entry view model', () => {
-  it('normalizes an act into one display entry shape', () => {
+describe('story entry view model v2', () => {
+  it('normalizes an act into a location-free display entry', () => {
     const story = createMockWorld();
     const act = story.acts[0];
 
@@ -16,35 +16,38 @@ describe('story entry view model', () => {
 
     expect(entry).toEqual({
       id: act.id,
-      round: act.round,
-      title: `第${act.round}轮`,
+      title: '线索 135',
       text: act.narrative,
       chronicle: act.chronicle,
       type: act.type,
-      location: act.location,
       involved: act.involved,
     });
+    expect(entry).not.toHaveProperty('location');
+    expect(entry).not.toHaveProperty('round');
   });
 
-  it('groups wall entries by location with one normalized shape', () => {
+  it('returns one centered wall story flow instead of location sections', () => {
     const story = createMockWorld();
 
-    const sections = getLocationStorySections(story, 2);
+    const entries = getWallStoryEntries(story, 2);
 
-    expect(sections).toHaveLength(story.locations.length);
-    expect(sections.map((section) => section.location.id)).toEqual(story.locations.map((location) => location.id));
-    expect(sections.every((section) => section.entries.length <= 2)).toBe(true);
-    expect(sections.flatMap((section) => section.entries).every((entry) => entry.title.startsWith('第'))).toBe(true);
+    expect(entries).toHaveLength(2);
+    expect(entries.every((entry) => entry.title.startsWith('线索'))).toBe(true);
   });
 
-  it('uses the same entry shape for mobile world and personal feeds', () => {
+  it('uses the same entry shape for world and personal feeds', () => {
     const story = createMockWorld();
+    const joined = joinMockWorld(story, { templateId: story.template.templateId });
 
-    const worldEntries = getMobileStoryEntries(story, 7);
-    const personalEntries = getPersonalStoryEntries(story, 'c_01', 'loc_ruins', 6);
+    if (!joined.accepted) {
+      throw new Error('Expected join to be accepted');
+    }
+
+    const worldEntries = getStoryFlowEntries(story, 7);
+    const personalEntries = getPersonalStoryEntries(story, joined.charId, 6);
 
     expect(worldEntries).toHaveLength(Math.min(story.acts.length, 7));
-    expect(personalEntries.every((entry) => entry.involved.includes('c_01') || entry.location === 'loc_ruins')).toBe(true);
+    expect(personalEntries.every((entry) => entry.involved.includes(joined.charId))).toBe(true);
     expect(worldEntries[0]).toHaveProperty('text');
     expect(personalEntries[0]).toHaveProperty('chronicle');
   });
