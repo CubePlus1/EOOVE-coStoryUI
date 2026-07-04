@@ -44,6 +44,10 @@ The v4 backend is the production server-state source:
 - The frontend adapter maps backend `edition`, `agents`, `projects`, and
   `events` into the local screen/book view model.
 - H5 and screen polling should pause while `document.hidden`.
+- If `GET /api/world` fails after the app is loaded, keep the last live
+  snapshot in place. Do not call `tickMockWorld()` from production polling
+  code, because that makes the booth screen appear to update while disconnected
+  from the backend.
 - Business rejections from `POST /api/idea` are rendered as group/committee
   copy and should not use generic technical error copy.
 - If the API is unavailable in local preview, the UI may fall back to

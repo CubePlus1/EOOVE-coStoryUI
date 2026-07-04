@@ -87,4 +87,58 @@ describe('hackathon API adapter', () => {
       ]),
     );
   });
+
+  it('updates project progress from newer backend world snapshots while keeping prior events', () => {
+    const first = apiWorldToStoryState({
+      edition: { no: 1, phase: 'early_dev', phaseEndsAt: 1000 },
+      agents: [
+        { id: 'h_backend', name: '后端仔·倔', location: '工位区', teamId: 'team_1', talking: false },
+      ],
+      conversations: [],
+      projects: [
+        {
+          projectId: 7,
+          ideaId: 7,
+          teamName: '泡面独角兽',
+          ideaText: '给猫做相亲App',
+          currentForm: '给猫做相亲App路演版',
+          progress: 27,
+          currentBug: '猫会把按钮当逗猫棒',
+          artifact: { artifactId: 3, type: 'html', title: 'Demo', summary: 'summary', version: 1, url: '/artifacts/idea-7.html', apiUrl: '/api/artifact/3' },
+        },
+      ],
+      events: [
+        { id: 1, type: 'idea_received', ideaId: 7, receiptNo: 'E01-I0007', idea: '给猫做相亲App' },
+        { id: 2, type: 'project_update', ideaId: 7, progress: 27, currentBug: '猫会把按钮当逗猫棒' },
+      ],
+    });
+
+    const second = apiWorldToStoryState({
+      edition: { no: 1, phase: 'early_dev', phaseEndsAt: 1000 },
+      agents: [
+        { id: 'h_backend', name: '后端仔·倔', location: '工位区', teamId: 'team_1', talking: false },
+      ],
+      conversations: [],
+      projects: [
+        {
+          projectId: 7,
+          ideaId: 7,
+          teamName: '泡面独角兽',
+          ideaText: '给猫做相亲App',
+          currentForm: '给猫做相亲App路演版',
+          progress: 64,
+          currentBug: '推荐理由还不够清楚',
+          artifact: { artifactId: 3, type: 'html', title: 'Demo', summary: 'summary', version: 2, url: '/artifacts/idea-7.html', apiUrl: '/api/artifact/3' },
+        },
+      ],
+      events: [
+        { id: 3, type: 'project_update', ideaId: 7, progress: 64, currentBug: '推荐理由还不够清楚' },
+      ],
+    }, first);
+
+    expect(second.teams[0]).toMatchObject({ progress: 64, currentBug: '推荐理由还不够清楚' });
+    expect(second.ideas[0]).toMatchObject({ progress: 64, currentBug: '推荐理由还不够清楚' });
+    expect(second.events.map((event) => event.eventId)).toEqual([1, 2, 3]);
+    expect(second.events.at(-1)?.text).toContain('推荐理由还不够清楚');
+  });
 });

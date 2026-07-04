@@ -12,9 +12,7 @@ import {
   type IdeaStatusView,
   type MockStoryState,
   type SubmitIdeaResult,
-  createMockWorld,
   submitIdeaMockWorld,
-  tickMockWorld,
 } from './mock/story';
 import { type AsciiBookPage, getAsciiBookPages, getEditionDigest, getTrackedIdea } from './view-model/storyEntries';
 
@@ -28,7 +26,7 @@ export interface BookPage extends AsciiBookPage {}
 
 export function App() {
   const [view, setView] = useState<ViewMode>(() => initialViewMode());
-  const [world, setWorld] = useState<MockStoryState>(() => createMockWorld());
+  const [world, setWorld] = useState<MockStoryState>(() => createInitialLiveWorld());
   const [phase, setPhase] = useState<PhonePhase>('submit');
   const [ideaText, setIdeaText] = useState('');
   const [investorName, setInvestorName] = useState('');
@@ -98,11 +96,7 @@ export function App() {
       const apiWorld = await fetchWorld(0);
       setWorld((previous) => apiWorldToStoryState(apiWorld, previous));
     } catch {
-      setWorld((previous) => {
-        const next = cloneWorld(previous);
-        tickMockWorld(next, 25);
-        return next;
-      });
+      setWorld(nextWorldAfterApiFailure);
     }
   }
 
@@ -529,6 +523,28 @@ function cloneWorld(world: MockStoryState): MockStoryState {
 
 export function buildBookPages(world: MockStoryState, _maxChars = 112): BookPage[] {
   return getAsciiBookPages(world);
+}
+
+export function createInitialLiveWorld(): MockStoryState {
+  return {
+    edition: {
+      no: 1,
+      phase: 'opening',
+      durationMinutes: 15,
+      phaseEndsInSeconds: 0,
+    },
+    agents: [],
+    teams: [],
+    ideas: [],
+    events: [],
+    nextIdeaId: 1,
+    nextEventId: 1,
+    nowTick: 0,
+  };
+}
+
+export function nextWorldAfterApiFailure(previous: MockStoryState): MockStoryState {
+  return previous;
 }
 
 export function clampBookSheet(target: number, sheetCount: number): number {

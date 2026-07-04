@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createMockWorld } from './mock/story';
-import { buildBookPages, clampBookSheet, screenBookTilt, sheetDepth } from './App';
+import { buildBookPages, clampBookSheet, createInitialLiveWorld, nextWorldAfterApiFailure, screenBookTilt, sheetDepth } from './App';
 
 describe('screen book pagination', () => {
   it('splits hackathon state into ASCII UI book pages that can auto flip', () => {
@@ -31,5 +31,15 @@ describe('screen book pagination', () => {
   it('matches liunianzhi pointer tilt math', () => {
     expect(screenBookTilt(500, 500, 1000, 1000)).toEqual({ tiltX: 8, tiltY: 0 });
     expect(screenBookTilt(1000, 0, 1000, 1000)).toEqual({ tiltX: 13, tiltY: 7 });
+  });
+
+  it('does not advance mock story state when live world polling fails', () => {
+    const world = createInitialLiveWorld();
+    const next = nextWorldAfterApiFailure(world);
+
+    expect(next).toBe(world);
+    expect(next.ideas).toEqual([]);
+    expect(next.events).toEqual([]);
+    expect(next.nowTick).toBe(0);
   });
 });
