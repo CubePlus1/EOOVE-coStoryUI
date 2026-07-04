@@ -13,6 +13,12 @@
   --green: #2f776d;
   --night: #17130f;
   --terminal: #24332e;
+  --screen-bg: oklch(96% 0.026 87);
+  --screen-bg-warm: oklch(91% 0.055 78);
+  --screen-bg-cool: oklch(94% 0.038 168);
+  --screen-ink: oklch(28% 0.045 82);
+  --screen-muted: oklch(46% 0.052 92);
+  --screen-line: oklch(72% 0.061 91 / 0.48);
   --serif: 'Songti SC', 'Noto Serif SC', 'STSong', 'SimSun', serif;
   --mono: 'SFMono-Regular', 'Cascadia Mono', 'Consolas', 'Liberation Mono', monospace;
   --sans: 'Outfit', 'Noto Sans SC', sans-serif;
@@ -337,10 +343,10 @@ textarea:focus-visible {
   overflow: hidden;
   padding: 5.4rem 2rem 1rem;
   background:
-    radial-gradient(720px 460px at 14% 20%, rgba(240, 201, 90, 0.2), transparent 60%),
-    radial-gradient(620px 400px at 86% 12%, rgba(47, 119, 109, 0.25), transparent 62%),
-    linear-gradient(180deg, #2b241d 0%, #17130f 100%);
-  color: var(--paper);
+    radial-gradient(720px 460px at 14% 20%, oklch(88% 0.075 86 / 0.48), transparent 62%),
+    radial-gradient(640px 420px at 86% 12%, oklch(89% 0.064 166 / 0.42), transparent 64%),
+    linear-gradient(180deg, var(--screen-bg) 0%, var(--screen-bg-cool) 54%, var(--screen-bg-warm) 100%);
+  color: var(--screen-ink);
 }
 
 .screen-head {
@@ -352,7 +358,7 @@ textarea:focus-visible {
 
 .screen-head p {
   margin: 0;
-  color: rgba(247, 237, 215, 0.58);
+  color: var(--screen-muted);
   font-family: var(--sans);
   letter-spacing: 0.18em;
   text-transform: uppercase;
@@ -366,13 +372,14 @@ textarea:focus-visible {
 
 .screen-head .edition-ticker {
   min-width: min(390px, 38vw);
-  border-color: rgba(240, 201, 90, 0.26);
-  background: rgba(247, 237, 215, 0.08);
+  border-color: var(--screen-line);
+  background: oklch(98% 0.018 88 / 0.68);
+  box-shadow: 0 18px 44px oklch(52% 0.08 82 / 0.14);
 }
 
 .screen-head .edition-ticker span,
 .screen-head .edition-ticker strong {
-  color: var(--paper);
+  color: var(--screen-ink);
 }
 
 .screen-book-layout {
@@ -405,8 +412,8 @@ textarea:focus-visible {
   position: absolute;
   inset: 2% 1%;
   border-radius: 18px;
-  background: linear-gradient(90deg, #352416, #604521 48%, #352416);
-  box-shadow: 0 42px 90px rgba(0, 0, 0, 0.5);
+  background: linear-gradient(90deg, oklch(49% 0.07 73), oklch(66% 0.086 78) 48%, oklch(49% 0.07 73));
+  box-shadow: 0 38px 84px oklch(43% 0.068 72 / 0.28);
   content: '';
   transform: translateZ(-34px);
 }
@@ -419,7 +426,7 @@ textarea:focus-visible {
   left: 50%;
   width: 28px;
   border-radius: 10px;
-  background: linear-gradient(90deg, #332416, #9b7440 48%, #332416);
+  background: linear-gradient(90deg, oklch(45% 0.064 73), oklch(70% 0.095 80) 48%, oklch(45% 0.064 73));
   transform: translateX(-50%) translateZ(18px);
 }
 
@@ -429,7 +436,7 @@ textarea:focus-visible {
   bottom: 1.5%;
   width: 48.5%;
   background: repeating-linear-gradient(0deg, var(--paper-warm) 0 2px, #d7c18e 2px 3px);
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 24px 60px oklch(46% 0.07 80 / 0.24);
   transform: translateZ(-16px);
 }
 
@@ -591,18 +598,19 @@ textarea:focus-visible {
   display: inline-flex;
   align-items: center;
   gap: 0.75rem;
-  border: 1px solid rgba(247, 237, 215, 0.18);
+  border: 1px solid var(--screen-line);
   border-radius: 999px;
   padding: 0.35rem;
-  background: rgba(247, 237, 215, 0.08);
+  background: oklch(98% 0.018 88 / 0.68);
+  box-shadow: 0 14px 36px oklch(52% 0.08 82 / 0.13);
 }
 
 .screen-book-controls button {
   border: 0;
   border-radius: 999px;
   padding: 0 1rem;
-  color: var(--paper);
-  background: rgba(247, 237, 215, 0.12);
+  color: oklch(29% 0.06 168);
+  background: oklch(92% 0.045 166 / 0.72);
   cursor: pointer;
 }
 
@@ -614,6 +622,7 @@ textarea:focus-visible {
 .screen-book-controls span {
   font-family: var(--sans);
   font-weight: 800;
+  color: var(--screen-ink);
 }
 
 .event-ledger {
@@ -621,15 +630,15 @@ textarea:focus-visible {
   align-content: start;
   gap: 0.8rem;
   overflow: hidden;
-  border-left: 1px solid rgba(247, 237, 215, 0.16);
+  border-left: 1px solid var(--screen-line);
   padding-left: 1rem;
 }
 
 .event-ledger p {
   margin: 0;
-  border-bottom: 1px solid rgba(247, 237, 215, 0.12);
+  border-bottom: 1px solid oklch(70% 0.052 88 / 0.36);
   padding-bottom: 0.75rem;
-  color: rgba(247, 237, 215, 0.78);
+  color: var(--screen-muted);
   font-family: var(--mono);
   font-size: 0.82rem;
   line-height: 1.55;
@@ -637,7 +646,7 @@ textarea:focus-visible {
 
 .screen-foot {
   padding-top: 0.4rem;
-  color: rgba(247, 237, 215, 0.56);
+  color: var(--screen-muted);
   font-family: var(--sans);
   font-size: 0.8rem;
   letter-spacing: 0.08em;
