@@ -1,7 +1,11 @@
-import { describe, expect, it } from 'vitest';
-import { apiIdeaToTrackedIdea, apiWorldToStoryState } from './hackathon';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { apiIdeaToTrackedIdea, apiWorldToStoryState, fetchAdmin, resetAdminStory, setHostPhase, updateAdmin, trackingUrlForIdea } from './hackathon';
 
 describe('hackathon API adapter', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it('maps backend world responses into the screen view model', () => {
     const world = apiWorldToStoryState({
       edition: { no: 1, phase: 'early_dev', phaseEndsAt: 1000 },
@@ -140,5 +144,38 @@ describe('hackathon API adapter', () => {
     expect(second.ideas[0]).toMatchObject({ progress: 64, currentBug: '推荐理由还不够清楚' });
     expect(second.events.map((event) => event.eventId)).toEqual([1, 2, 3]);
     expect(second.events.at(-1)?.text).toContain('推荐理由还不够清楚');
+  });
+
+  it('builds backend-owned idea tracking urls from frontend idea ids', () => {
+    expect(trackingUrlForIdea('idea_7')).toBe('/idea/7');
+    expect(trackingUrlForIdea(12)).toBe('/idea/12');
+  });
+
+  it('calls admin and host control endpoints with the backend contract', async () => {
+    const calls: Array<{ url: string; init?: RequestInit }> = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+      calls.push({ url: String(url), init });
+      return new Response(JSON.stringify({
+        storyBackground: 'AI teams build strange demos',
+        beatIntervalSeconds: 18,
+        generationPaused: false,
+        stats: { ideas: 1, agents: 12, events: 4, pendingPrintJobs: 0 },
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    });
+
+    await fetchAdmin();
+    await updateAdmin({ storyBackground: 'night demo', beatIntervalSeconds: 12, generationPaused: true });
+    await resetAdminStory();
+    await setHostPhase('skip_phase', 'pitch');
+
+    expect(calls.map((call) => [call.url, call.init?.method ?? 'GET'])).toEqual([
+      ['/api/admin', 'GET'],
+      ['/api/admin', 'POST'],
+      ['/api/admin/reset', 'POST'],
+      ['/api/host', 'POST'],
+    ]);
+    expect(calls[1].init?.body).toBe(JSON.stringify({ storyBackground: 'night demo', beatIntervalSeconds: 12, generationPaused: true }));
+    expect(calls[2].init?.body).toBe(JSON.stringify({ confirm: 'RESET' }));
+    expect(calls[3].init?.body).toBe(JSON.stringify({ action: 'skip_phase', phase: 'pitch' }));
   });
 });

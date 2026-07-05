@@ -1,12 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Lightbulb, MonitorUp, ReceiptText } from 'lucide-react';
+import { Lightbulb, MonitorUp, ReceiptText, ShieldCheck } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  type ApiAdminState,
   apiIdeaToTrackedIdea,
   apiWorldToStoryState,
+  fetchAdmin,
   fetchIdea,
   fetchWorld,
+  resetAdminStory,
+  setHostPhase,
   submitIdea as submitIdeaApi,
+  trackingUrlForIdea,
+  updateAdmin,
 } from './api/hackathon';
 import {
   type IdeaStatusView,
@@ -16,7 +22,7 @@ import {
 } from './mock/story';
 import { type AsciiBookPage, getAsciiBookPages, getEditionDigest, getTrackedIdea } from './view-model/storyEntries';
 
-type ViewMode = 'phone' | 'screen' | 'card';
+type ViewMode = 'phone' | 'screen' | 'card' | 'admin';
 type PhonePhase = 'submit' | 'accepted' | 'tracking';
 
 const brandTitle = 'EchoLog';
@@ -154,6 +160,7 @@ export function App() {
       )}
       {view === 'screen' && <HackathonScreen world={world} />}
       {view === 'card' && <CertificateCard trackedIdea={trackedIdea} world={world} />}
+      {view === 'admin' && <AdminPanel />}
     </main>
   );
 }
@@ -163,7 +170,7 @@ function initialViewMode(): ViewMode {
     return 'screen';
   }
   const stored = window.localStorage.getItem('echolog_view');
-  return stored === 'screen' || stored === 'card' ? stored : 'phone';
+  return stored === 'screen' || stored === 'card' || stored === 'admin' ? stored : 'phone';
 }
 
 function ModeSwitch({ onSwitch, view }: { onSwitch: (view: ViewMode) => void; view: ViewMode }) {
@@ -180,6 +187,10 @@ function ModeSwitch({ onSwitch, view }: { onSwitch: (view: ViewMode) => void; vi
       <button className={view === 'card' ? 'active' : ''} type="button" onClick={() => onSwitch('card')}>
         <ReceiptText size={17} />
         证书
+      </button>
+      <button className={view === 'admin' ? 'active' : ''} type="button" onClick={() => onSwitch('admin')}>
+        <ShieldCheck size={17} />
+        管理
       </button>
     </nav>
   );
@@ -263,6 +274,11 @@ function PhoneFlow({
               <span>idea</span>
               <strong>{result?.text}</strong>
             </div>
+            {result && (
+              <a className="track-link" href={trackingUrlForIdea(result.ideaId)} target="_blank" rel="noreferrer">
+                打开项目追踪页 /idea/{result.ideaId.replace(/\D+/g, '')}
+              </a>
+            )}
             <button className="nav-btn strong" type="button" onClick={onTracking}>
               追踪它的命运
             </button>
@@ -278,6 +294,11 @@ function PhoneFlow({
               <span>最新 bug</span>
               <strong>{trackedIdea?.currentBug ?? '等待第一条现场反馈'}</strong>
             </div>
+            {(trackedIdea ?? result) && (
+              <a className="track-link" href={trackingUrlForIdea((trackedIdea ?? result)!.ideaId)} target="_blank" rel="noreferrer">
+                后端项目追踪页
+              </a>
+            )}
             <button className="nav-btn strong" type="button" onClick={onScreen}>
               看大屏翻页
             </button>
@@ -430,6 +451,15 @@ function HackathonScreen({ world }: { world: MockStoryState }) {
         </section>
         <aside className="event-ledger">
           <div className="ledger-title">LIVE BUS</div>
+          {world.ideas.length > 0 && (
+            <div className="screen-track-list" aria-label="项目追踪链接">
+              {world.ideas.slice(-4).reverse().map((idea) => (
+                <a href={trackingUrlForIdea(idea.ideaId)} key={idea.ideaId} target="_blank" rel="noreferrer">
+                  {idea.receiptNo} · 追踪项目
+                </a>
+              ))}
+            </div>
+          )}
           {world.events.slice(-6).reverse().map((event) => (
             <p key={event.eventId}>{event.location} :: {event.text}</p>
           ))}
@@ -504,7 +534,126 @@ function CertificateCard({ trackedIdea, world }: { trackedIdea: IdeaStatusView |
           <span>当前形态</span>
           <strong>{trackedIdea?.currentForm ?? '等待受理'}</strong>
         </div>
+        {trackedIdea && (
+          <a className="track-link" href={trackingUrlForIdea(trackedIdea.ideaId)} target="_blank" rel="noreferrer">
+            打开 /idea/{trackedIdea.ideaId.replace(/\D+/g, '')} 追踪页
+          </a>
+        )}
         <div className="qr-mark"><ReceiptText size={26} /> EchoLog</div>
+      </article>
+    </section>
+  );
+}
+
+function AdminPanel() {
+  const [admin, setAdmin] = useState<ApiAdminState | null>(null);
+  const [storyBackground, setStoryBackground] = useState('');
+  const [beatIntervalSeconds, setBeatIntervalSeconds] = useState(25);
+  const [generationPaused, setGenerationPaused] = useState(false);
+  const [status, setStatus] = useState('正在读取后台设置...');
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    void reload();
+  }, []);
+
+  async function reload() {
+    setBusy(true);
+    try {
+      const next = await fetchAdmin();
+      setAdmin(next);
+      setStoryBackground(next.storyBackground);
+      setBeatIntervalSeconds(next.beatIntervalSeconds);
+      setGenerationPaused(next.generationPaused);
+      setStatus('后台设置已同步');
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : '后台设置读取失败');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function save() {
+    setBusy(true);
+    try {
+      const next = await updateAdmin({ storyBackground, beatIntervalSeconds, generationPaused });
+      setAdmin(next);
+      setStatus('已保存管理设置');
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : '保存失败');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function host(action: 'skip_phase' | 'finale', phase?: 'pitch' | 'awards') {
+    setBusy(true);
+    try {
+      await setHostPhase(action, phase);
+      setStatus(phase ? `已跳转到 ${phase}` : '已进入终局');
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : '主持控制失败');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function reset() {
+    if (!window.confirm('确认重置现场世界? 会清空 idea、项目和队列。')) {
+      return;
+    }
+    setBusy(true);
+    try {
+      const next = await resetAdminStory();
+      setAdmin(next);
+      setStoryBackground(next.storyBackground);
+      setBeatIntervalSeconds(next.beatIntervalSeconds);
+      setGenerationPaused(next.generationPaused);
+      setStatus('现场世界已重置');
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : '重置失败');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="admin-stage">
+      <article className="admin-panel">
+        <p className="phone-kicker">EchoLog Admin</p>
+        <h1>现场管理员面板</h1>
+        <p>连接后端 /api/admin 和 /api/host,用于 hackathon 现场控节奏。</p>
+        <div className="admin-grid">
+          <label>
+            世界背景
+            <textarea value={storyBackground} onChange={(event) => setStoryBackground(event.target.value)} />
+          </label>
+          <label>
+            tick 间隔秒数
+            <input
+              min={1}
+              max={3600}
+              type="number"
+              value={beatIntervalSeconds}
+              onChange={(event) => setBeatIntervalSeconds(Number(event.target.value))}
+            />
+          </label>
+          <label className="admin-toggle">
+            <input checked={generationPaused} type="checkbox" onChange={(event) => setGenerationPaused(event.target.checked)} />
+            暂停项目生成
+          </label>
+        </div>
+        <div className="admin-actions">
+          <button className="nav-btn strong" disabled={busy} type="button" onClick={save}>保存设置</button>
+          <button className="nav-btn" disabled={busy} type="button" onClick={reload}>刷新</button>
+          <button className="nav-btn" disabled={busy} type="button" onClick={() => host('skip_phase', 'pitch')}>跳到路演</button>
+          <button className="nav-btn" disabled={busy} type="button" onClick={() => host('skip_phase', 'awards')}>跳到颁奖</button>
+          <button className="nav-btn danger" disabled={busy} type="button" onClick={reset}>重置现场</button>
+        </div>
+        <div className="admin-stats">
+          <span>{status}</span>
+          <strong>{admin ? `${admin.stats.ideas} ideas / ${admin.stats.agents} agents / ${admin.stats.events} events / ${admin.stats.pendingPrintJobs} pending prints` : '等待后台数据'}</strong>
+        </div>
       </article>
     </section>
   );

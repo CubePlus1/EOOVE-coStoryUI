@@ -89,6 +89,23 @@ export interface ApiIdea {
   rank: number | null;
 }
 
+export interface ApiAdminStats {
+  ideas: number;
+  agents: number;
+  events: number;
+  pendingPrintJobs: number;
+}
+
+export interface ApiAdminState {
+  storyBackground: string;
+  beatIntervalSeconds: number;
+  generationPaused: boolean;
+  stats: ApiAdminStats;
+  reset?: boolean;
+}
+
+export type HostAction = 'start' | 'skip_phase' | 'finale';
+
 export async function submitIdea(input: { text: string; investorName?: string; email?: string }): Promise<SubmitIdeaResult> {
   const response = await fetch('/api/idea', {
     method: 'POST',
@@ -120,6 +137,26 @@ export async function fetchWorld(after = 0): Promise<ApiWorld> {
 
 export async function fetchIdea(ideaId: string | number): Promise<ApiIdea> {
   return fetchJson<ApiIdea>(`/api/idea/${numericIdeaId(ideaId)}`);
+}
+
+export async function fetchAdmin(): Promise<ApiAdminState> {
+  return fetchJson<ApiAdminState>('/api/admin');
+}
+
+export async function updateAdmin(input: Partial<Pick<ApiAdminState, 'beatIntervalSeconds' | 'generationPaused' | 'storyBackground'>>): Promise<ApiAdminState> {
+  return fetchJson<ApiAdminState>('/api/admin', jsonRequest('POST', input));
+}
+
+export async function resetAdminStory(): Promise<ApiAdminState> {
+  return fetchJson<ApiAdminState>('/api/admin/reset', jsonRequest('POST', { confirm: 'RESET' }));
+}
+
+export async function setHostPhase(action: HostAction, phase?: HackathonPhase): Promise<{ edition: ApiEdition }> {
+  return fetchJson<{ edition: ApiEdition }>('/api/host', jsonRequest('POST', phase ? { action, phase } : { action }));
+}
+
+export function trackingUrlForIdea(ideaId: string | number): string {
+  return `/idea/${numericIdeaId(ideaId)}`;
 }
 
 export function apiWorldToStoryState(api: ApiWorld, previous?: MockStoryState): MockStoryState {
@@ -258,13 +295,21 @@ export function apiIdeaToTrackedIdea(api: ApiIdea, ideaText?: string): IdeaStatu
   };
 }
 
-async function fetchJson<T>(url: string): Promise<T> {
-  const response = await fetch(url);
+async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(url, init);
   const payload = await response.json();
   if (!response.ok) {
     throw new Error(payload?.error?.message ?? `Request failed: ${url}`);
   }
   return payload as T;
+}
+
+function jsonRequest(method: 'POST', body: unknown): RequestInit {
+  return {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  };
 }
 
 function apiAgentToAgent(api: ApiAgent): Agent {

@@ -9,7 +9,7 @@
 Use React local state for the current frontend. Do not introduce a global state
 library until multiple unrelated component trees need to share mutable state.
 The app currently keeps the v4 hackathon world snapshot, view mode, phone flow
-phase, tracked idea, and submit form state in `App.tsx`.
+phase, tracked idea, admin controls, and submit form state in `App.tsx`.
 
 ---
 
@@ -17,9 +17,10 @@ phase, tracked idea, and submit form state in `App.tsx`.
 
 - Local UI state: `useState` in the owning component.
 - Derived state: `useMemo` only when grouping/filtering data for render.
-- Persistent view preference: `localStorage` key `echolog_view`.
-- URL state: `#/screen` selects the booth screen; phone and certificate views
-  are selected through local state plus `echolog_view`.
+- Persistent view preference: `localStorage` key `echolog_view`; valid values
+  are `phone`, `screen`, `card`, and `admin`.
+- URL state: `#/screen` selects the booth screen; phone, certificate, and admin
+  views are selected through local state plus `echolog_view`.
 - Server state: default to the v4 backend APIs and map responses into the UI
   view model through `src/api/hackathon.ts`.
 - Mock server state: `MockStoryState` from `src/mock/story.ts` is a local
@@ -40,7 +41,12 @@ The v4 backend is the production server-state source:
 
 - Phone submission uses `POST /api/idea`.
 - Phone tracking polls `GET /api/idea/:id`.
+- User-facing project tracking links point to the backend-owned `GET /idea/:id`
+  page and should be generated through `trackingUrlForIdea()` instead of
+  manually concatenating strings.
 - Booth screen polls `GET /api/world?after=<eventId>`.
+- Admin controls use `GET /api/admin`, `POST /api/admin`,
+  `POST /api/admin/reset`, and `POST /api/host`.
 - The frontend adapter maps backend `edition`, `agents`, `projects`, and
   `events` into the local screen/book view model.
 - H5 and screen polling should pause while `document.hidden`.
