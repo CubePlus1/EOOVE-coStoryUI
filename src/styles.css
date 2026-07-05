@@ -48,7 +48,8 @@ body {
 
 button,
 input,
-textarea {
+textarea,
+select {
   font: inherit;
 }
 
@@ -58,7 +59,8 @@ button {
 
 button:focus-visible,
 input:focus-visible,
-textarea:focus-visible {
+textarea:focus-visible,
+select:focus-visible {
   outline: 2px solid var(--green);
   outline-offset: 3px;
 }
@@ -409,7 +411,9 @@ textarea:focus-visible {
 }
 
 .admin-grid textarea,
-.admin-grid input[type='number'] {
+.admin-grid input[type='number'],
+.print-send-row input,
+.print-send-row select {
   width: 100%;
   border: 1px solid rgba(90, 80, 66, 0.22);
   border-radius: 10px;
@@ -443,6 +447,88 @@ textarea:focus-visible {
 .admin-actions button:disabled {
   opacity: 0.48;
   cursor: wait;
+}
+
+.print-admin {
+  display: grid;
+  gap: 0.9rem;
+  border: 1px solid rgba(40, 35, 28, 0.14);
+  border-radius: 14px;
+  padding: 1rem;
+  background:
+    linear-gradient(90deg, rgba(255, 250, 235, 0.72), rgba(255, 250, 235, 0.42)),
+    radial-gradient(420px 180px at 100% 0%, rgba(47, 119, 109, 0.13), transparent 64%);
+}
+
+.print-admin h2 {
+  margin: 0.1rem 0 0;
+  font-family: var(--sans);
+  font-size: clamp(1.35rem, 3vw, 2rem);
+}
+
+.print-send-row {
+  display: grid;
+  grid-template-columns: minmax(160px, 1fr) 150px auto auto;
+  gap: 0.75rem;
+  align-items: end;
+}
+
+.print-send-row label {
+  display: grid;
+  gap: 0.42rem;
+  color: var(--ink-faint);
+  font-family: var(--sans);
+  font-weight: 900;
+}
+
+.print-job-list {
+  display: grid;
+  max-height: 280px;
+  gap: 0.55rem;
+  overflow: auto;
+}
+
+.print-job {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  border: 1px solid rgba(90, 80, 66, 0.14);
+  border-radius: 10px;
+  padding: 0.72rem 0.85rem;
+  background: rgba(255, 250, 235, 0.6);
+}
+
+.print-job strong {
+  color: var(--ink);
+}
+
+.print-job p,
+.print-empty {
+  margin: 0.2rem 0 0;
+  color: var(--ink-soft);
+  line-height: 1.55;
+}
+
+.print-job > span {
+  flex: none;
+  border-radius: 999px;
+  padding: 0.35rem 0.62rem;
+  color: var(--green);
+  background: rgba(47, 119, 109, 0.12);
+  font-family: var(--sans);
+  font-size: 0.8rem;
+  font-weight: 900;
+}
+
+.print-job.pending > span {
+  color: var(--signal);
+  background: rgba(191, 79, 56, 0.12);
+}
+
+.print-job.dropped > span {
+  color: var(--ink-faint);
+  background: rgba(90, 80, 66, 0.12);
 }
 
 .admin-stats {
@@ -833,6 +919,10 @@ textarea:focus-visible {
 
   .admin-toggle {
     grid-column: auto;
+  }
+
+  .print-send-row {
+    grid-template-columns: 1fr;
   }
 
   .hackathon-screen {

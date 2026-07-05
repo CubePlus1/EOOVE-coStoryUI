@@ -35,6 +35,11 @@ def create_handler(game, static_root=None):
                     limit = query.get("limit", ["5"])[0]
                     self._send_json(200, self.service.print_pending(limit=limit))
                     return
+                if parsed.path == "/api/admin/print":
+                    query = parse_qs(parsed.query)
+                    limit = query.get("limit", ["20"])[0]
+                    self._send_json(200, self.service.admin_print_jobs(limit=limit))
+                    return
                 if parsed.path == "/api/admin":
                     self._send_json(200, self.service.admin())
                     return
@@ -93,6 +98,9 @@ def create_handler(game, static_root=None):
                 if parsed.path == "/api/admin/reset":
                     self._send_json(200, self.service.reset_story(payload))
                     return
+                if parsed.path == "/api/admin/print":
+                    self._send_json(200, self.service.enqueue_idea_print(payload))
+                    return
                 if parsed.path == "/api/print/ack":
                     self._send_json(200, self.service.print_ack(payload))
                     return
@@ -118,7 +126,7 @@ def create_handler(game, static_root=None):
             return json.loads(raw.decode("utf-8"))
 
         def _enforce_rate_limit(self, path):
-            if path not in {"/api/idea", "/api/mail/reply", "/api/admin", "/api/admin/reset", "/api/print/ack", "/api/host"}:
+            if path not in {"/api/idea", "/api/mail/reply", "/api/admin", "/api/admin/reset", "/api/admin/print", "/api/print/ack", "/api/host"}:
                 return
             client = self.client_address[0] if self.client_address else "unknown"
             key = f"{client}:{path}"
