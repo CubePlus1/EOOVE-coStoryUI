@@ -6,6 +6,8 @@ export default defineConfig({
   server: {
     proxy: {
       '/api': 'http://127.0.0.1:8100',
+      '/artifacts': 'http://127.0.0.1:8100',
+      '/idea': 'http://127.0.0.1:8100',
     },
   },
 });
