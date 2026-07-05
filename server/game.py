@@ -412,6 +412,30 @@ class GameService:
             self.conn.commit()
             return {"acked": acked}
 
+    def admin_print_jobs(self, limit=20):
+        limit = max(1, min(self._coerce_non_negative_int(limit) or 20, 50))
+        with self.lock:
+            rows = self.conn.execute(
+                "SELECT * FROM print_queue ORDER BY id DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+            return {"jobs": [self._print_job_public(row) for row in rows]}
+
+    def enqueue_idea_print(self, payload):
+        self._require_mapping(payload)
+        kind = payload.get("kind", "receipt")
+        if kind not in {"receipt", "certificate"}:
+            raise ApiError("REJECTED", "打印类型只能是 receipt 或 certificate。")
+        with self.lock:
+            idea = self._idea_row(payload.get("ideaId"))
+            ticket_payload = self._manual_print_payload(idea, kind)
+            ticket_id = self._enqueue_print(kind, ticket_payload)
+            self.conn.commit()
+            row = self.conn.execute("SELECT * FROM print_queue WHERE id = ?", (ticket_id,)).fetchone()
+            result = self.admin_print_jobs()
+            result["job"] = self._print_job_public(row)
+            return result
+
     def process_next_print_job(self):
         with self.lock:
             row = self.conn.execute(
@@ -1729,11 +1753,47 @@ class GameService:
         return max(parsed, 0)
 
     def _enqueue_print(self, kind, payload):
-        self.conn.execute(
+        cursor = self.conn.execute(
             "INSERT INTO print_queue (kind, payload_json, status) VALUES (?, ?, 'pending')",
             (kind, json.dumps(payload, ensure_ascii=False)),
         )
         self._prune_print_queue()
+        return cursor.lastrowid
+
+    def _manual_print_payload(self, idea, kind):
+        base = {
+            "ideaId": idea["id"],
+            "receiptNo": idea["receipt_no"],
+            "idea": idea["text"],
+            "investorName": idea["investor_name"],
+            "trackingId": idea["receipt_no"],
+            "qrUrl": self._tracking_url(idea["id"], idea["receipt_no"]),
+        }
+        if kind == "receipt":
+            edition = self._edition()
+            return {**base, "editionNo": edition["no"]}
+        team = self._team_row(idea["team_id"]) if idea["team_id"] else None
+        return {
+            **base,
+            "projectId": idea["id"],
+            "teamName": team["name"] if team else None,
+            "currentForm": idea["current_form"],
+            "artifact": self._artifact_summary_for_idea(idea["id"]),
+            "review": idea["review"],
+            "rank": idea["rank"],
+        }
+
+    def _print_job_public(self, row):
+        payload = json.loads(row["payload_json"])
+        return {
+            "ticketId": row["id"],
+            "kind": row["kind"],
+            "status": row["status"],
+            "ideaId": payload.get("ideaId"),
+            "receiptNo": payload.get("receiptNo"),
+            "idea": payload.get("idea"),
+            "investorName": payload.get("investorName"),
+        }
 
     def _prune_print_queue(self):
         pending_count = self.conn.execute("SELECT COUNT(*) FROM print_queue WHERE status = 'pending'").fetchone()[0]
@@ -1842,6 +1902,12 @@ class AsyncGameService:
 
     def reset_story(self, payload):
         return self.game.reset_story(payload)
+
+    def admin_print_jobs(self, limit=20):
+        return self.game.admin_print_jobs(limit=limit)
+
+    def enqueue_idea_print(self, payload):
+        return self.game.enqueue_idea_print(payload)
 
     def print_pending(self, token=None, limit=5):
         return self.game.print_pending(token=token, limit=limit)

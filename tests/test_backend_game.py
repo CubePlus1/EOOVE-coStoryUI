@@ -488,6 +488,24 @@ class GameServiceTest(unittest.TestCase):
         self.assertEqual(acked, {"acked": 1})
         self.assertEqual(self.game.print_pending(), [])
 
+    def test_admin_print_jobs_track_status_and_manual_idea_print(self):
+        idea = self.game.submit_idea({"text": "给猫做相亲App", "investorName": "七色"})
+
+        initial = self.game.admin_print_jobs()
+        self.assertEqual(initial["jobs"][0]["kind"], "receipt")
+        self.assertEqual(initial["jobs"][0]["status"], "pending")
+        self.assertEqual(initial["jobs"][0]["ideaId"], idea["ideaId"])
+        self.assertEqual(initial["jobs"][0]["receiptNo"], idea["receiptNo"])
+
+        self.game.print_ack({"ticketIds": [initial["jobs"][0]["ticketId"]]})
+        after_ack = self.game.admin_print_jobs()
+        self.assertEqual(after_ack["jobs"][0]["status"], "printed")
+
+        manual = self.game.enqueue_idea_print({"ideaId": idea["ideaId"], "kind": "receipt"})
+        self.assertEqual(manual["job"]["status"], "pending")
+        self.assertEqual(manual["job"]["idea"], "给猫做相亲App")
+        self.assertEqual(manual["jobs"][0]["ticketId"], manual["job"]["ticketId"])
+
     def test_process_next_print_and_mail_retry_failures(self):
         printer = FakePrinterDriver()
         printer.fail_next = True
@@ -630,6 +648,15 @@ class HttpContractTest(unittest.TestCase):
         status, acked = self.request("POST", "/api/print/ack", {"ticketIds": [pending[0]["ticketId"]]})
         self.assertEqual(status, 200)
         self.assertEqual(acked["acked"], 1)
+
+        status, print_status = self.request("GET", "/api/admin/print")
+        self.assertEqual(status, 200)
+        self.assertEqual(print_status["jobs"][0]["status"], "printed")
+
+        status, manual = self.request("POST", "/api/admin/print", {"ideaId": idea["ideaId"], "kind": "receipt"})
+        self.assertEqual(status, 200)
+        self.assertEqual(manual["job"]["status"], "pending")
+        self.assertEqual(manual["job"]["receiptNo"], idea["receiptNo"])
 
     def test_removed_v3_routes_return_not_found(self):
         status, rejected = self.request("GET", "/api/template")

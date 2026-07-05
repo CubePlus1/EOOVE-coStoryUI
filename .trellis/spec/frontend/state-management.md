@@ -48,7 +48,8 @@ The v4 backend is the production server-state source:
   manually concatenating strings.
 - Booth screen polls `GET /api/world?after=<eventId>`.
 - Admin controls use `GET /api/admin`, `POST /api/admin`,
-  `POST /api/admin/reset`, and `POST /api/host`. The admin panel must not be
+  `POST /api/admin/reset`, `GET /api/admin/print`,
+  `POST /api/admin/print`, and `POST /api/host`. The admin panel must not be
   exposed in the public mode switch; link operators directly to `/admin`.
 - The frontend adapter maps backend `edition`, `agents`, `projects`, and
   `events` into the local screen/book view model.
@@ -72,3 +73,68 @@ The v4 backend is the production server-state source:
   passing it to mutating mock helpers.
 - Avoid adding new v4 UI behavior only to `src/mock/story.ts`; first define the
   backend/API shape or adapter mapping needed by the real service.
+
+---
+
+## Scenario: Admin Print Management
+
+### 1. Scope / Trigger
+
+- Trigger: the operator panel needs to inspect print delivery status and
+  manually send an idea-specific ticket to the print queue.
+- Scope: `/admin` frontend state, `src/api/hackathon.ts`, and backend print
+  admin endpoints.
+
+### 2. Signatures
+
+- `GET /api/admin/print?limit=20`
+- `POST /api/admin/print`
+- Frontend helpers:
+  - `fetchAdminPrintJobs(): Promise<ApiPrintJobsResponse>`
+  - `requestIdeaPrint({ ideaId, kind }): Promise<ApiPrintJobsResponse>`
+
+### 3. Contracts
+
+- `POST /api/admin/print` request:
+  - `ideaId`: number or frontend id string such as `idea_7`
+  - `kind`: `receipt` or `certificate`
+- Response:
+  - `jobs`: recent print queue rows, newest first
+  - `job`: the newly queued job for POST
+  - each job includes `ticketId`, `kind`, `status`, and optional
+    `ideaId`, `receiptNo`, `idea`, `investorName`
+
+### 4. Validation & Error Matrix
+
+- Missing or unknown `ideaId` -> backend `ApiError`
+- Unsupported `kind` -> `REJECTED`
+- Network/API failure in admin panel -> keep current UI and render the error in
+  the admin status line
+
+### 5. Good/Base/Bad Cases
+
+- Good: operator enters `idea_7`, selects `receipt`, and sees a new `pending`
+  job at the top of the queue.
+- Base: admin panel polls `GET /api/admin/print` every few seconds and reflects
+  `pending`, `printed`, or `dropped`.
+- Bad: do not infer print success from button click; success requires the
+  queue status to become `printed`.
+
+### 6. Tests Required
+
+- Frontend adapter test asserts `GET /api/admin/print` and
+  `POST /api/admin/print` URLs, methods, and payload mapping.
+- Backend service test asserts pending -> printed status after ack and manual
+  idea print creation.
+- HTTP contract test asserts the admin print endpoints are exposed.
+
+### 7. Wrong vs Correct
+
+#### Wrong
+
+Marking a ticket as successful immediately after `POST /api/admin/print`.
+
+#### Correct
+
+Queue the job as `pending`; display success only after polling sees
+`status: "printed"` from `GET /api/admin/print`.

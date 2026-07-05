@@ -3,11 +3,15 @@ import { Lightbulb, MonitorUp, ReceiptText } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   type ApiAdminState,
+  type ApiPrintJob,
+  type ApiPrintKind,
   apiIdeaToTrackedIdea,
   apiWorldToStoryState,
   fetchAdmin,
+  fetchAdminPrintJobs,
   fetchIdea,
   fetchWorld,
+  requestIdeaPrint,
   resetAdminStory,
   setHostPhase,
   submitIdea as submitIdeaApi,
@@ -563,9 +567,20 @@ function AdminPanel() {
   const [generationPaused, setGenerationPaused] = useState(false);
   const [status, setStatus] = useState('正在读取后台设置...');
   const [busy, setBusy] = useState(false);
+  const [printJobs, setPrintJobs] = useState<ApiPrintJob[]>([]);
+  const [printIdeaId, setPrintIdeaId] = useState('');
+  const [printKind, setPrintKind] = useState<ApiPrintKind>('receipt');
+  const [printBusy, setPrintBusy] = useState(false);
 
   useEffect(() => {
     void reload();
+    void reloadPrintJobs();
+    const interval = window.setInterval(() => {
+      if (!document.hidden) {
+        void reloadPrintJobs();
+      }
+    }, 3000);
+    return () => window.clearInterval(interval);
   }, []);
 
   async function reload() {
@@ -581,6 +596,28 @@ function AdminPanel() {
       setStatus(error instanceof Error ? error.message : '后台设置读取失败');
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function reloadPrintJobs() {
+    try {
+      const next = await fetchAdminPrintJobs();
+      setPrintJobs(next.jobs);
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : '打印状态读取失败');
+    }
+  }
+
+  async function sendPrint() {
+    setPrintBusy(true);
+    try {
+      const next = await requestIdeaPrint({ ideaId: printIdeaId, kind: printKind });
+      setPrintJobs(next.jobs);
+      setStatus(`已发送 ${printKind} 打印任务`);
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : '发送打印失败');
+    } finally {
+      setPrintBusy(false);
     }
   }
 
@@ -661,6 +698,32 @@ function AdminPanel() {
           <button className="nav-btn" disabled={busy} type="button" onClick={() => host('skip_phase', 'awards')}>跳到颁奖</button>
           <button className="nav-btn danger" disabled={busy} type="button" onClick={reset}>重置现场</button>
         </div>
+        <section className="print-admin">
+          <div>
+            <p className="phone-kicker">Print Queue</p>
+            <h2>打印发送管理</h2>
+          </div>
+          <div className="print-send-row">
+            <label>
+              idea id
+              <input value={printIdeaId} onChange={(event) => setPrintIdeaId(event.target.value)} placeholder="例如 7 或 idea_7" />
+            </label>
+            <label>
+              类型
+              <select value={printKind} onChange={(event) => setPrintKind(event.target.value as ApiPrintKind)}>
+                <option value="receipt">受理票</option>
+                <option value="certificate">证书</option>
+              </select>
+            </label>
+            <button className="nav-btn strong" disabled={printBusy || !printIdeaId.trim()} type="button" onClick={sendPrint}>
+              手动发送打印
+            </button>
+            <button className="nav-btn" disabled={printBusy} type="button" onClick={reloadPrintJobs}>
+              刷新打印状态
+            </button>
+          </div>
+          <PrintJobList jobs={printJobs} />
+        </section>
         <div className="admin-stats">
           <span>{status}</span>
           <strong>{admin ? `${admin.stats.ideas} ideas / ${admin.stats.agents} agents / ${admin.stats.events} events / ${admin.stats.pendingPrintJobs} pending prints` : '等待后台数据'}</strong>
@@ -668,6 +731,37 @@ function AdminPanel() {
       </article>
     </section>
   );
+}
+
+function PrintJobList({ jobs }: { jobs: ApiPrintJob[] }) {
+  if (jobs.length === 0) {
+    return <p className="print-empty">暂无打印任务。提交 idea 后会自动生成受理票,也可以手动补发。</p>;
+  }
+  return (
+    <div className="print-job-list">
+      {jobs.map((job) => (
+        <article className={`print-job ${job.status}`} key={job.ticketId}>
+          <div>
+            <strong>#{job.ticketId} · {printKindLabel(job.kind)}</strong>
+            <p>{job.receiptNo ?? '无编号'} · {job.idea ?? '榜单/现场票据'}</p>
+          </div>
+          <span>{printStatusLabel(job.status)}</span>
+        </article>
+      ))}
+    </div>
+  );
+}
+
+function printKindLabel(kind: ApiPrintJob['kind']): string {
+  if (kind === 'receipt') return '受理票';
+  if (kind === 'certificate') return '证书';
+  return '榜单';
+}
+
+function printStatusLabel(status: ApiPrintJob['status']): string {
+  if (status === 'printed') return '已成功';
+  if (status === 'dropped') return '已丢弃';
+  return '等待打印';
 }
 
 function cloneWorld(world: MockStoryState): MockStoryState {

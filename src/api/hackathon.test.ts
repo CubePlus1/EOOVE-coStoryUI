@@ -1,5 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { apiIdeaToTrackedIdea, apiWorldToStoryState, fetchAdmin, resetAdminStory, setHostPhase, updateAdmin, trackingUrlForIdea } from './hackathon';
+import {
+  apiIdeaToTrackedIdea,
+  apiWorldToStoryState,
+  fetchAdmin,
+  fetchAdminPrintJobs,
+  requestIdeaPrint,
+  resetAdminStory,
+  setHostPhase,
+  updateAdmin,
+  trackingUrlForIdea,
+} from './hackathon';
 
 describe('hackathon API adapter', () => {
   afterEach(() => {
@@ -177,5 +187,35 @@ describe('hackathon API adapter', () => {
     expect(calls[1].init?.body).toBe(JSON.stringify({ storyBackground: 'night demo', beatIntervalSeconds: 12, generationPaused: true }));
     expect(calls[2].init?.body).toBe(JSON.stringify({ confirm: 'RESET' }));
     expect(calls[3].init?.body).toBe(JSON.stringify({ action: 'skip_phase', phase: 'pitch' }));
+  });
+
+  it('calls admin print endpoints for print status polling and manual idea printing', async () => {
+    const calls: Array<{ url: string; init?: RequestInit }> = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+      calls.push({ url: String(url), init });
+      return new Response(JSON.stringify({
+        jobs: [
+          {
+            ticketId: 12,
+            kind: 'receipt',
+            status: 'printed',
+            ideaId: 7,
+            receiptNo: 'E01-I0007',
+            idea: '给猫做相亲App',
+          },
+        ],
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    });
+
+    const status = await fetchAdminPrintJobs();
+    const printed = await requestIdeaPrint({ ideaId: 'idea_7', kind: 'receipt' });
+
+    expect(status.jobs[0]).toMatchObject({ ticketId: 12, status: 'printed', ideaId: 7 });
+    expect(printed.jobs[0]).toMatchObject({ receiptNo: 'E01-I0007' });
+    expect(calls.map((call) => [call.url, call.init?.method ?? 'GET'])).toEqual([
+      ['/api/admin/print', 'GET'],
+      ['/api/admin/print', 'POST'],
+    ]);
+    expect(calls[1].init?.body).toBe(JSON.stringify({ ideaId: 7, kind: 'receipt' }));
   });
 });

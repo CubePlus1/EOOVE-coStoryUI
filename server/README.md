@@ -369,6 +369,8 @@ No host token is currently required by this backend.
 GET /api/admin
 POST /api/admin
 POST /api/admin/reset
+GET  /api/admin/print
+POST /api/admin/print
 ```
 
 `GET /api/admin` returns:
@@ -408,6 +410,35 @@ POST /api/admin/reset
 Reset clears editions, agents, teams, ideas, project tasks, project commits,
 artifacts, memories, conversations, events, print queue, mail queue, and input
 logs, then starts a fresh first edition. Admin settings are preserved.
+
+`GET /api/admin/print` returns recent print queue rows, newest first:
+
+```json
+{
+  "jobs": [
+    {
+      "ticketId": 12,
+      "kind": "receipt",
+      "status": "printed",
+      "ideaId": 7,
+      "receiptNo": "E01-I0007",
+      "idea": "给猫做相亲App",
+      "investorName": "七色"
+    }
+  ]
+}
+```
+
+`POST /api/admin/print` manually queues an idea-specific print ticket:
+
+```json
+{"ideaId":7,"kind":"receipt"}
+```
+
+`kind` must be `receipt` or `certificate`. The response includes the newly
+queued `job` plus the refreshed `jobs` list. A manual send creates a `pending`
+ticket; operators should treat it as successful only after `GET
+/api/admin/print` reports `status: "printed"`.
 
 ### Print Proxy
 

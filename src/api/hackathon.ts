@@ -104,6 +104,24 @@ export interface ApiAdminState {
   reset?: boolean;
 }
 
+export type ApiPrintKind = 'receipt' | 'certificate';
+export type ApiPrintStatus = 'pending' | 'printed' | 'dropped';
+
+export interface ApiPrintJob {
+  ticketId: number;
+  kind: ApiPrintKind | 'leaderboard';
+  status: ApiPrintStatus;
+  ideaId?: number;
+  receiptNo?: string;
+  idea?: string;
+  investorName?: string | null;
+}
+
+export interface ApiPrintJobsResponse {
+  jobs: ApiPrintJob[];
+  job?: ApiPrintJob;
+}
+
 export type HostAction = 'start' | 'skip_phase' | 'finale';
 
 export async function submitIdea(input: { text: string; investorName?: string; email?: string }): Promise<SubmitIdeaResult> {
@@ -153,6 +171,17 @@ export async function resetAdminStory(): Promise<ApiAdminState> {
 
 export async function setHostPhase(action: HostAction, phase?: HackathonPhase): Promise<{ edition: ApiEdition }> {
   return fetchJson<{ edition: ApiEdition }>('/api/host', jsonRequest('POST', phase ? { action, phase } : { action }));
+}
+
+export async function fetchAdminPrintJobs(): Promise<ApiPrintJobsResponse> {
+  return fetchJson<ApiPrintJobsResponse>('/api/admin/print');
+}
+
+export async function requestIdeaPrint(input: { ideaId: string | number; kind: ApiPrintKind }): Promise<ApiPrintJobsResponse> {
+  return fetchJson<ApiPrintJobsResponse>('/api/admin/print', jsonRequest('POST', {
+    ideaId: numericIdeaId(input.ideaId),
+    kind: input.kind,
+  }));
 }
 
 export function trackingUrlForIdea(ideaId: string | number): string {
