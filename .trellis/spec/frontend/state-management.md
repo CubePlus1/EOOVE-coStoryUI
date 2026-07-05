@@ -17,10 +17,12 @@ phase, tracked idea, admin controls, and submit form state in `App.tsx`.
 
 - Local UI state: `useState` in the owning component.
 - Derived state: `useMemo` only when grouping/filtering data for render.
-- Persistent view preference: `localStorage` key `echolog_view`; valid values
-  are `phone`, `screen`, `card`, and `admin`.
-- URL state: `#/screen` selects the booth screen; phone, certificate, and admin
-  views are selected through local state plus `echolog_view`.
+- Persistent view preference: `localStorage` key `echolog_view`; valid public
+  values are `phone`, `screen`, and `card`. Do not persist `admin` as an
+  audience-selectable view.
+- URL state: `#/screen` selects the booth screen; `/admin` or `#/admin` selects
+  the operator-only admin panel. Phone and certificate views are selected
+  through local state plus `echolog_view`.
 - Server state: default to the v4 backend APIs and map responses into the UI
   view model through `src/api/hackathon.ts`.
 - Mock server state: `MockStoryState` from `src/mock/story.ts` is a local
@@ -46,7 +48,8 @@ The v4 backend is the production server-state source:
   manually concatenating strings.
 - Booth screen polls `GET /api/world?after=<eventId>`.
 - Admin controls use `GET /api/admin`, `POST /api/admin`,
-  `POST /api/admin/reset`, and `POST /api/host`.
+  `POST /api/admin/reset`, and `POST /api/host`. The admin panel must not be
+  exposed in the public mode switch; link operators directly to `/admin`.
 - The frontend adapter maps backend `edition`, `agents`, `projects`, and
   `events` into the local screen/book view model.
 - H5 and screen polling should pause while `document.hidden`.

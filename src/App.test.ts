@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { createMockWorld } from './mock/story';
-import { buildBookPages, clampBookSheet, createInitialLiveWorld, nextWorldAfterApiFailure, screenBookTilt, sheetDepth } from './App';
+import {
+  buildBookPages,
+  clampBookSheet,
+  createInitialLiveWorld,
+  nextWorldAfterApiFailure,
+  publicViewModes,
+  routeViewMode,
+  screenBookTilt,
+  sheetDepth,
+} from './App';
 
 describe('screen book pagination', () => {
   it('splits hackathon state into ASCII UI book pages that can auto flip', () => {
@@ -41,5 +50,13 @@ describe('screen book pagination', () => {
     expect(next.ideas).toEqual([]);
     expect(next.events).toEqual([]);
     expect(next.nowTick).toBe(0);
+  });
+
+  it('keeps admin off audience controls and only exposes it through a route', () => {
+    expect(publicViewModes()).toEqual(['phone', 'screen', 'card']);
+    expect(publicViewModes()).not.toContain('admin');
+    expect(routeViewMode('/admin', '', null)).toBe('admin');
+    expect(routeViewMode('/', '#/admin', null)).toBe('admin');
+    expect(routeViewMode('/', '', 'admin')).toBe('phone');
   });
 });

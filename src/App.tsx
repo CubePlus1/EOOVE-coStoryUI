@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Lightbulb, MonitorUp, ReceiptText, ShieldCheck } from 'lucide-react';
+import { Lightbulb, MonitorUp, ReceiptText } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   type ApiAdminState,
@@ -24,6 +24,7 @@ import { type AsciiBookPage, getAsciiBookPages, getEditionDigest, getTrackedIdea
 
 type ViewMode = 'phone' | 'screen' | 'card' | 'admin';
 type PhonePhase = 'submit' | 'accepted' | 'tracking';
+type PublicViewMode = Exclude<ViewMode, 'admin'>;
 
 const brandTitle = 'EchoLog';
 const brandSub = 'AI Hackathon Relay';
@@ -93,7 +94,9 @@ export function App() {
       window.localStorage.setItem('echolog_view', 'screen');
       return;
     }
-    window.localStorage.setItem('echolog_view', nextView);
+    if (nextView !== 'admin') {
+      window.localStorage.setItem('echolog_view', nextView);
+    }
     window.history.replaceState(null, '', window.location.pathname + window.location.search);
   }
 
@@ -166,34 +169,42 @@ export function App() {
 }
 
 function initialViewMode(): ViewMode {
-  if (window.location.hash === '#/screen') {
+  return routeViewMode(window.location.pathname, window.location.hash, window.localStorage.getItem('echolog_view'));
+}
+
+export function routeViewMode(pathname: string, hash: string, stored: string | null): ViewMode {
+  if (pathname === '/admin' || hash === '#/admin') {
+    return 'admin';
+  }
+  if (hash === '#/screen') {
     return 'screen';
   }
-  const stored = window.localStorage.getItem('echolog_view');
-  return stored === 'screen' || stored === 'card' || stored === 'admin' ? stored : 'phone';
+  return stored === 'screen' || stored === 'card' ? stored : 'phone';
+}
+
+export function publicViewModes(): PublicViewMode[] {
+  return ['phone', 'screen', 'card'];
 }
 
 function ModeSwitch({ onSwitch, view }: { onSwitch: (view: ViewMode) => void; view: ViewMode }) {
   return (
     <nav className="mode-switch" aria-label="展示模式">
-      <button className={view === 'phone' ? 'active' : ''} type="button" onClick={() => onSwitch('phone')}>
-        <Lightbulb size={17} />
-        投idea
-      </button>
-      <button className={view === 'screen' ? 'active' : ''} type="button" onClick={() => onSwitch('screen')}>
-        <MonitorUp size={17} />
-        大屏
-      </button>
-      <button className={view === 'card' ? 'active' : ''} type="button" onClick={() => onSwitch('card')}>
-        <ReceiptText size={17} />
-        证书
-      </button>
-      <button className={view === 'admin' ? 'active' : ''} type="button" onClick={() => onSwitch('admin')}>
-        <ShieldCheck size={17} />
-        管理
-      </button>
+      {publicViewModes().map((mode) => (
+        <button className={view === mode ? 'active' : ''} type="button" onClick={() => onSwitch(mode)} key={mode}>
+          {mode === 'phone' && <Lightbulb size={17} />}
+          {mode === 'screen' && <MonitorUp size={17} />}
+          {mode === 'card' && <ReceiptText size={17} />}
+          {modeLabel(mode)}
+        </button>
+      ))}
     </nav>
   );
+}
+
+function modeLabel(mode: PublicViewMode): string {
+  if (mode === 'phone') return '投idea';
+  if (mode === 'screen') return '大屏';
+  return '证书';
 }
 
 function PhoneFlow({
